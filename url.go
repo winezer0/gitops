@@ -5,12 +5,13 @@ import (
 	"net"
 	"net/url"
 	"strings"
+	"unicode/utf8"
 )
 
 // ParseURL validates a repository URL and returns its normalized host and transport.
 func ParseURL(raw string) (Repository, error) {
 	raw = strings.TrimSpace(raw)
-	if raw == "" || strings.ContainsAny(raw, " \t\r\n") {
+	if raw == "" || !utf8.ValidString(raw) || strings.ContainsAny(raw, " \t\r\n") {
 		return Repository{}, ErrInvalidURL
 	}
 	if strings.Contains(raw, "://") {
@@ -48,7 +49,7 @@ func hostWithoutPort(host string) (string, bool) {
 
 func parseURL(raw string) (Repository, error) {
 	parsed, err := url.Parse(raw)
-	if err != nil || parsed.Hostname() == "" || parsed.RawQuery != "" || parsed.Fragment != "" {
+	if err != nil || parsed.Hostname() == "" || !utf8.ValidString(parsed.Hostname()) || parsed.RawQuery != "" || parsed.Fragment != "" {
 		return Repository{}, ErrInvalidURL
 	}
 	transport := strings.ToLower(parsed.Scheme)

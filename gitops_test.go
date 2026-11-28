@@ -23,6 +23,7 @@ func TestParseURL(t *testing.T) {
 		{name: "embedded password", input: "https://user:secret@git.example.com/repo.git", wantErr: true},
 		{name: "query rejected", input: "https://git.example.com/repo.git?token=secret", wantErr: true},
 		{name: "unsupported scheme", input: "git://git.example.com/repo.git", wantErr: true},
+		{name: "invalid decoded hostname", input: "https://%bad/repo.git", wantErr: true},
 		{name: "empty path", input: "https://git.example.com", wantErr: true},
 	}
 	for _, test := range tests {
