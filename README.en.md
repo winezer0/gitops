@@ -131,3 +131,24 @@ Provide test repositories through one of these environment variables: `GITOPS_TE
 Private-repository cases can be expanded with `GITOPS_TEST_PRIVATE_REF_MATRIX=1` (default ref, branches, tags, and commits), `GITOPS_TEST_PRIVATE_NEGATIVE=1` (missing/wrong credentials and refs), or `GITOPS_TEST_PRIVATE_USER_API=1` (GitLab user-profile API, which skips repository probing and cloning in that case). The ref matrix uses a 2-minute timeout.
 
 For SSH, set `GITOPS_TEST_PRIVATE_URL` to an SSH clone URL, such as `git@git.example.org:team/repo.git`, and provide a private-key file. Set `GITOPS_TEST_SSH_DISCOVERY=1` to enable local SSH key discovery or `GITOPS_TEST_SSH_USER_KNOWN_HOSTS=1` to enable the user's `known_hosts`. Host-key verification remains strict; unknown keys must be added to a configured trust source through a trusted process.
+
+## Local repository analysis
+
+Local operations share the existing `Client`, require no system Git, and expose no go-git types:
+
+- `InspectRepository(ctx, LocalRequest)` reads repository root, HEAD, branch, bare, and unborn state. Subdirectories and linked worktrees are supported.
+- `ResolveCommit(ctx, ResolveCommitRequest)` resolves local branches, tags, and commit expressions and returns ordered parent IDs. An empty Ref means HEAD.
+- `ChangedFiles(ctx, ChangedFilesRequest)` returns sorted slash-separated repository-relative file changes.
+
+Select exactly one Mode: `ChangeBetweenCommits` requires From/To; `ChangeSingleCommit` requires Commit and compares its first parent (or an empty tree for a root commit); `ChangeWorkingTree` accepts no references and combines staged, unstaged, and untracked changes while respecting ignore rules. Renames reuse engine similarity detection and contain OldPath/Path. Deletions contain only OldPath; additions and untracked files contain only Path; modifications contain both with the same value.
+
+These operations do not fetch, access the network, or modify HEAD, the index, or worktree files. Missing shallow parents produce errors instead of being treated as root commits. Timeout follows existing requests; OperationError preserves cancellation, timeout, invalid-ref, and repository-not-found classifications. Non-interruptible filesystem calls check context on completion.
+
+```go
+changes, err := client.ChangedFiles(ctx, gitops.ChangedFilesRequest{
+    Path: checkoutPath,
+    Mode: gitops.ChangeBetweenCommits,
+    From: "main",
+    To:   "feature",
+})
+```

@@ -44,6 +44,8 @@ func classifyError(err error) (ErrorKind, bool) {
 		return ErrorCanceled, false
 	case errors.Is(err, context.DeadlineExceeded):
 		return ErrorTimeout, true
+	case errors.Is(err, ErrInvalidLocalRequest):
+		return ErrorInvalidInput, false
 	case errors.Is(err, ErrInvalidURL):
 		return ErrorInvalidInput, false
 	case errors.Is(err, ErrUnsupportedTransport):
@@ -54,6 +56,8 @@ func classifyError(err error) (ErrorKind, bool) {
 		return ErrorInvalidRef, false
 	case errors.Is(err, ErrCommitUnavailableAtDepth):
 		return ErrorRefUnavailableAtDepth, false
+	case errors.Is(err, ErrRepositoryNotFound):
+		return ErrorNotFound, false
 	case errors.Is(err, ErrNoReferences):
 		return ErrorNotFound, false
 	case errors.Is(err, ErrHostNotAllowed):

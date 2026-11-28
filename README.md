@@ -131,3 +131,26 @@ go vet ./...
 私有仓库还可启用额外用例：`GITOPS_TEST_PRIVATE_REF_MATRIX=1` 测试默认引用、分支、标签和提交；`GITOPS_TEST_PRIVATE_NEGATIVE=1` 测试缺失/错误凭证和引用等失败路径；`GITOPS_TEST_PRIVATE_USER_API=1` 测试 GitLab 用户资料 API，并在该用例中跳过仓库探测和克隆。引用矩阵的超时为 2 分钟。
 
 SSH 测试可将 `GITOPS_TEST_PRIVATE_URL` 设为 SSH 克隆地址，例如 `git@git.example.org:team/repo.git`，并提供私钥文件。`GITOPS_TEST_SSH_DISCOVERY=1` 可启用本机 SSH 密钥发现，`GITOPS_TEST_SSH_USER_KNOWN_HOSTS=1` 可启用用户 `known_hosts`。主机密钥校验始终严格；未知主机密钥应通过可信流程加入已配置的信任源。
+
+## 本地仓库分析
+
+本地操作与远程操作使用同一个 `Client`，不需要系统 Git，不暴露 go-git 类型：
+
+- `InspectRepository(ctx, LocalRequest)`：从根目录或子目录读取仓库根目录、HEAD、分支、裸仓库及空仓库状态，支持 linked worktree。
+- `ResolveCommit(ctx, ResolveCommitRequest)`：解析本地分支、标签或提交表达式，返回提交及有序父提交；空 Ref 表示 HEAD。
+- `ChangedFiles(ctx, ChangedFilesRequest)`：返回稳定排序、使用 `/` 的仓库相对路径及变更类型。
+
+比较必须显式选择 `Mode`：`ChangeBetweenCommits` 使用 From/To；`ChangeSingleCommit` 使用 Commit，与首父提交比较，根提交与空树比较；`ChangeWorkingTree` 不接受引用参数，合并暂存、未暂存和未跟踪文件，遵守仓库忽略规则。
+
+重命名复用引擎相似度检测，提供 OldPath 和 Path；删除只有 OldPath，新增和未跟踪只有 Path；修改同时保留相同的 OldPath 和 Path。删除后重建的文件按修改返回。
+
+这些接口只读，不联网、不 fetch、不修改 HEAD、索引或工作区。浅克隆缺失父对象时返回错误，不当作根提交。Timeout 与现有请求一致，通过 OperationError 保留取消、超时、非法引用和仓库不存在的分类。底层不可中断的调用会在返回后检查 context。
+
+```go
+changes, err := client.ChangedFiles(ctx, gitops.ChangedFilesRequest{
+    Path: checkoutPath,
+    Mode: gitops.ChangeBetweenCommits,
+    From: "main",
+    To:   "feature",
+})
+```

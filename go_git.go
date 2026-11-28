@@ -176,7 +176,7 @@ func (goGitEngine) Checkout(ctx context.Context, request CheckoutRequest) (Check
 	if err := validateRequestedRef(request.Ref); err != nil {
 		return CheckoutResult{}, err
 	}
-	repository, err := git.PlainOpen(request.Path)
+	repository, err := goGitOpen(request.Path)
 	if err != nil {
 		return CheckoutResult{}, err
 	}
@@ -184,26 +184,27 @@ func (goGitEngine) Checkout(ctx context.Context, request CheckoutRequest) (Check
 	if err != nil {
 		return CheckoutResult{}, err
 	}
+	reference := request.Ref
 	if request.Commit != "" {
-		err = worktree.Checkout(&git.CheckoutOptions{Hash: plumbing.NewHash(request.Commit), Force: true})
-	} else {
-		name := plumbing.NewBranchReferenceName(request.Ref)
-		tagName := plumbing.NewTagReferenceName(request.Ref)
-		if _, branchErr := repository.Reference(name, true); branchErr != nil {
-			if _, err := repository.Reference(tagName, true); err == nil {
-				name = tagName
-			}
+		reference = request.Commit
+	}
+	commit, err := resolveLocalCommit(repository, reference)
+	if err != nil {
+		return CheckoutResult{}, err
+	}
+	options := &git.CheckoutOptions{Hash: commit.Hash, Force: true}
+	if request.Commit == "" {
+		name := plumbing.ReferenceName(reference)
+		if !strings.HasPrefix(reference, "refs/") {
+			name = plumbing.NewBranchReferenceName(reference)
 		}
-		if strings.HasPrefix(name.String(), "refs/tags/") {
-			hash, resolveErr := repository.ResolveRevision(plumbing.Revision(name.String()))
-			if resolveErr != nil {
-				return CheckoutResult{}, resolveErr
+		if name.IsBranch() {
+			if branch, branchErr := repository.Reference(name, true); branchErr == nil && branch.Hash() == commit.Hash {
+				options = &git.CheckoutOptions{Branch: name, Force: true}
 			}
-			err = worktree.Checkout(&git.CheckoutOptions{Hash: *hash, Force: true})
-		} else {
-			err = worktree.Checkout(&git.CheckoutOptions{Branch: name, Force: true})
 		}
 	}
+	err = worktree.Checkout(options)
 	if err != nil {
 		return CheckoutResult{}, err
 	}
@@ -214,7 +215,11 @@ func (goGitEngine) Checkout(ctx context.Context, request CheckoutRequest) (Check
 	return CheckoutResult{Path: request.Path, Commit: head.Hash().String(), Engine: "go-git"}, nil
 }
 
-func goGitOpen(path string) (*git.Repository, error) { return git.PlainOpen(path) }
+// goGitOpen opens repositories using the shared local repository discovery logic.
+func goGitOpen(path string) (*git.Repository, error) {
+	repository, _, err := openLocalRepository(path)
+	return repository, err
+}
 
 func authMethod(repository Repository, credential Credential, config Config, timeout time.Duration) (transport.AuthMethod, error) {
 	if repository.Transport == "https" {

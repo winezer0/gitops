@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Add read-only local repository inspection, commit resolution, and structured file differences using the existing go-git engine.
+- Share repository discovery and commit resolution with checkout validation and checkout.
+- Cover staged renames, recreated deleted files, initial/merge commits, linked worktrees, and cancellation.
+
+
 ## [0.0.2] - 2026-11-20
 
 ### Breaking changes / 破坏性变更

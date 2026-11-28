@@ -280,11 +280,11 @@ func (client *Client) ValidateCheckout(path, expectedURL, expectedCommit string)
 	if actual.URL != expected.URL {
 		return false, "", nil
 	}
-	head, err := repository.Head()
+	head, err := resolveLocalCommit(repository, "")
 	if err != nil {
 		return false, "", operationError(err)
 	}
-	commit := head.Hash().String()
+	commit := head.Hash.String()
 	worktree, err := repository.Worktree()
 	if err != nil {
 		return false, "", operationError(err)
