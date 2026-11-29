@@ -13,3 +13,10 @@
 - 删除后重建文件时，状态会覆盖为 ??。先尝试判断 Deleted+Untracked，真实测试证明该信息已丢失，不再依赖状态码恢复；结合 HEAD 中是否存在原文件判断为修改。
 - DetectDotGit 的父目录探测不能直接识别裸仓库。先精确打开指定位置，仅在仓库不存在时执行父目录探测。
 - PowerShell 默认管道编码会损坏脚本中的中文。文档写入统一显式启用 UTF-8，并回读验证。
+
+
+## CI fixture isolation (2026-11-29)
+
+- The HTTPS-to-SSH integration fixture previously used the operating system temporary directory without isolating the user home. This accidentally passed where temporary files were under the real home, but failed the existing SSH configuration containment policy on hosted runners. Reuse `prepareSSHHome` so discovery and keys stay inside an isolated home; preserve production containment and its rejection regression.
+- Windows can return a different spelling of the same temporary directory through repository filesystem normalization. Compare directory identity with `os.SameFile` rather than raw path text, while preserving commit, branch, and linked-worktree assertions. Missing paths and non-directories still fail.
+- Targeted regression: SSH fallback probe/clone, local repository inspection, linked worktree inspection, and SSH include containment/cycle/file-limit tests passed locally. Cross-platform acceptance is provided by the existing Linux/Windows CI matrix.

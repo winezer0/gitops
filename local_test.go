@@ -105,7 +105,7 @@ func TestLocalRepositoryOperations(t *testing.T) {
 		t.Fatalf("parents: %+v %v", resolved, err)
 	}
 	state, err = client.InspectRepository(t.Context(), LocalRequest{Path: filepath.Join(root, "nested")})
-	if err != nil || state.Commit != second || state.Path != root || state.Branch == "" {
+	if err != nil || state.Commit != second || !localSameDirectory(t, state.Path, root) || state.Branch == "" {
 		t.Fatalf("inspect: %+v %v", state, err)
 	}
 }
@@ -307,11 +307,25 @@ func TestLocalLinkedWorktree(t *testing.T) {
 	localWrite(t, gitdir, "gitdir", filepath.ToSlash(filepath.Join(linked, ".git"))+"\n")
 	localWrite(t, linked, ".git", "gitdir: "+filepath.ToSlash(gitdir)+"\n")
 	state, err := client.InspectRepository(t.Context(), LocalRequest{Path: linked})
-	if err != nil || state.Path != linked || state.Commit != head || state.Branch != "" {
+	if err != nil || !localSameDirectory(t, state.Path, linked) || state.Commit != head || state.Branch != "" {
 		t.Fatalf("linked: %+v %v", state, err)
 	}
 	resolved, err := client.ResolveCommit(t.Context(), ResolveCommitRequest{Path: linked})
 	if err != nil || resolved.Commit != head {
 		t.Fatalf("linked commit: %+v %v", resolved, err)
 	}
+}
+
+// localSameDirectory compares filesystem identity across Windows path aliases and casing.
+func localSameDirectory(t *testing.T, actual, expected string) bool {
+	t.Helper()
+	actualInfo, err := os.Stat(actual)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expectedInfo, err := os.Stat(expected)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return actualInfo.IsDir() && expectedInfo.IsDir() && os.SameFile(actualInfo, expectedInfo)
 }

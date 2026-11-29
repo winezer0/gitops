@@ -169,7 +169,7 @@ func TestHTTPSAuthenticationFailureFallsBackToSSHForProbeAndClone(t *testing.T) 
 	serverConfig.AddHostKey(hostSigner)
 	go serveGitUploadPackOverSSH(sshListener, serverConfig, bare)
 
-	sshDir := t.TempDir()
+	_, sshDir := prepareSSHHome(t)
 	identityPath := filepath.Join(sshDir, "fallback-key")
 	if err := os.WriteFile(identityPath, pem.EncodeToMemory(userBlock), 0o600); err != nil {
 		t.Fatal(err)
