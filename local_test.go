@@ -188,7 +188,22 @@ func TestLocalOperationErrors(t *testing.T) {
 	if _, err := client.InspectRepository(t.Context(), LocalRequest{}); !errors.Is(err, ErrInvalidLocalRequest) {
 		t.Fatal(err)
 	}
-	if _, err := client.ResolveCommit(t.Context(), ResolveCommitRequest{Path: t.TempDir()}); ErrorCode(err) != string(ErrorNotFound) {
+	// Go may place test directories below an enclosing repository via GOTMPDIR.
+	// Native discovery must still accept real repository subdirectories.
+	cache, err := os.UserCacheDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	nonRepository, err := os.MkdirTemp(cache, "gitops-non-repository-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.RemoveAll(nonRepository); err != nil {
+			t.Error(err)
+		}
+	})
+	if _, err := client.ResolveCommit(t.Context(), ResolveCommitRequest{Path: nonRepository}); ErrorCode(err) != string(ErrorNotFound) {
 		t.Fatal(err)
 	}
 }

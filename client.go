@@ -207,7 +207,7 @@ func (client *Client) Clone(ctx context.Context, request CloneRequest) (cloneRes
 	if err != nil {
 		return CloneResult{}, operationError(err)
 	}
-	if err := publishWorkspace(staging, destination, exists); err != nil {
+	if err := publishWorkspace(ctx, staging, destination, exists); err != nil {
 		return CloneResult{}, operationError(err)
 	}
 	result.Path = destination

@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased
+## [0.0.5] - 2026-11-30
+
+- Retry transient Windows directory-publication locks with bounded, cancellable waits; preserve rollback after cancellation.
+- Classify local filesystem failures separately from network errors while preserving original causes and redacted public diagnostics.
+- Isolate non-repository acceptance fixtures from parent Git repositories.
 
 - Add read-only local repository inspection, commit resolution, and structured file differences using the existing go-git engine.
 - Share repository discovery and commit resolution with checkout validation and checkout.

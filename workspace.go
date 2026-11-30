@@ -2,10 +2,13 @@ package gitops
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
+	"syscall"
 	"time"
 )
 
@@ -78,9 +81,41 @@ func monitorWorkspaceSize(ctx context.Context, root string, maximum int64, cance
 	}
 }
 
-func publishWorkspace(staging, destination string, replaceExisting bool) error {
+const (
+	workspaceRenameAttempts = 10
+	workspaceRenameDelay    = 25 * time.Millisecond
+	windowsAccessDenied     = syscall.Errno(5)
+	windowsSharingViolation = syscall.Errno(32)
+	windowsLockViolation    = syscall.Errno(33)
+)
+
+// renameWorkspace retries only Windows file-lock errors with bounded, cancellable waits.
+func renameWorkspace(ctx context.Context, source, destination string, rename func(string, string) error) error {
+	for attempt := 1; ; attempt++ {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		err := rename(source, destination)
+		if err == nil || runtime.GOOS != "windows" || attempt >= workspaceRenameAttempts {
+			return err
+		}
+		if !errors.Is(err, windowsAccessDenied) && !errors.Is(err, windowsSharingViolation) && !errors.Is(err, windowsLockViolation) {
+			return err
+		}
+		timer := time.NewTimer(time.Duration(attempt) * workspaceRenameDelay)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return errors.Join(ctx.Err(), err)
+		case <-timer.C:
+		}
+	}
+}
+
+// publishWorkspace publishes atomically and restores the original even after cancellation.
+func publishWorkspace(ctx context.Context, staging, destination string, replaceExisting bool) error {
 	if !replaceExisting {
-		return os.Rename(staging, destination)
+		return renameWorkspace(ctx, staging, destination, os.Rename)
 	}
 	parent := filepath.Dir(destination)
 	backup, err := os.MkdirTemp(parent, "."+filepath.Base(destination)+".gitops-backup-")
@@ -90,12 +125,12 @@ func publishWorkspace(staging, destination string, replaceExisting bool) error {
 	if err := os.Remove(backup); err != nil {
 		return err
 	}
-	if err := os.Rename(destination, backup); err != nil {
+	if err := renameWorkspace(ctx, destination, backup, os.Rename); err != nil {
 		return err
 	}
-	if err := os.Rename(staging, destination); err != nil {
-		if restoreErr := os.Rename(backup, destination); restoreErr != nil {
-			return fmt.Errorf("publish staged workspace: %w; original workspace remains at %q: %v", err, backup, restoreErr)
+	if err := renameWorkspace(ctx, staging, destination, os.Rename); err != nil {
+		if restoreErr := renameWorkspace(context.WithoutCancel(ctx), backup, destination, os.Rename); restoreErr != nil {
+			return errors.Join(fmt.Errorf("publish staged workspace: %w", err), fmt.Errorf("original workspace remains at %q: %w", backup, restoreErr))
 		}
 		return fmt.Errorf("publish staged workspace: %w", err)
 	}

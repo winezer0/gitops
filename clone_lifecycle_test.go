@@ -7,10 +7,127 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
 )
+
+// TestWorkspaceRenamePolicy verifies bounded retries, cancellation and permanent errors.
+func TestWorkspaceRenamePolicy(t *testing.T) {
+	for _, test := range []struct {
+		name     string
+		cause    error
+		failures int
+		cancel   bool
+	}{
+		{"success", nil, 0, false},
+		{"access denied recovers", windowsAccessDenied, 2, false},
+		{"sharing violation recovers", windowsSharingViolation, 1, false},
+		{"lock violation exhausted", windowsLockViolation, workspaceRenameAttempts, false},
+		{"permanent failure", os.ErrNotExist, 1, false},
+		{"cancelled during retry", windowsSharingViolation, 1, true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			calls := 0
+			cause := &os.LinkError{Op: "rename", Old: "from", New: "to", Err: test.cause}
+			err := renameWorkspace(ctx, "from", "to", func(source, destination string) error {
+				calls++
+				if source != "from" || destination != "to" {
+					t.Fatalf("rename paths = %q -> %q", source, destination)
+				}
+				if test.cancel {
+					cancel()
+				}
+				if calls <= test.failures {
+					return cause
+				}
+				return nil
+			})
+			wantCalls := 1
+			wantErr := test.failures > 0
+			if runtime.GOOS == "windows" && test.cause != os.ErrNotExist && test.failures > 0 {
+				wantCalls = test.failures + 1
+				wantErr = false
+				if test.failures == workspaceRenameAttempts {
+					wantCalls = workspaceRenameAttempts
+					wantErr = true
+				}
+				if test.cancel {
+					wantCalls = 1
+					wantErr = true
+				}
+			}
+			if calls != wantCalls || (err != nil) != wantErr {
+				t.Fatalf("calls=%d error=%v, want calls=%d error=%t", calls, err, wantCalls, wantErr)
+			}
+			if wantErr && !errors.Is(err, cause) {
+				t.Fatalf("original error lost: %v", err)
+			}
+			if test.cancel && runtime.GOOS == "windows" && !errors.Is(err, context.Canceled) {
+				t.Fatalf("cancellation lost: %v", err)
+			}
+		})
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := renameWorkspace(ctx, "from", "to", func(string, string) error { t.Fatal("rename called after cancellation"); return nil }); !errors.Is(err, context.Canceled) {
+		t.Fatalf("pre-cancelled rename: %v", err)
+	}
+}
+
+// TestPublishWorkspace verifies replacement, rollback and cancellation on real directories.
+func TestPublishWorkspace(t *testing.T) {
+	for _, mode := range []string{"create", "replace", "rollback", "cancel"} {
+		t.Run(mode, func(t *testing.T) {
+			root := t.TempDir()
+			staging, destination := filepath.Join(root, "staging"), filepath.Join(root, "destination")
+			if err := os.Mkdir(staging, 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(staging, "marker"), []byte("new"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			replace := mode != "create"
+			if replace {
+				if err := os.Mkdir(destination, 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(destination, "marker"), []byte("original"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if mode == "rollback" {
+				staging = filepath.Join(root, "missing")
+			}
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			if mode == "cancel" {
+				cancel()
+			}
+			err := publishWorkspace(ctx, staging, destination, replace)
+			want := "new"
+			if mode == "rollback" || mode == "cancel" {
+				want = "original"
+				if err == nil {
+					t.Fatal("publication unexpectedly succeeded")
+				}
+			} else if err != nil {
+				t.Fatal(err)
+			}
+			contents, readErr := os.ReadFile(filepath.Join(destination, "marker"))
+			if readErr != nil || string(contents) != want {
+				t.Fatalf("published marker=%q error=%v, want %q", contents, readErr, want)
+			}
+			backups, err := filepath.Glob(filepath.Join(root, ".destination.gitops-backup-*"))
+			if err != nil || len(backups) != 0 {
+				t.Fatalf("unexpected backups=%v error=%v", backups, err)
+			}
+		})
+	}
+}
 
 func TestClientCloneCleansDestinationAfterRemoteFailure(t *testing.T) {
 	certificate, certificatePEM := newLocalGitCertificate(t)

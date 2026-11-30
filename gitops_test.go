@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,6 +13,33 @@ import (
 	"testing"
 	"time"
 )
+
+// TestLocalErrorClassification keeps filesystem failures distinct from transport failures.
+func TestLocalErrorClassification(t *testing.T) {
+	for _, test := range []struct {
+		name  string
+		cause error
+		kind  ErrorKind
+		retry bool
+	}{
+		{"rename denied", &os.LinkError{Op: "rename", Old: "secret-source", New: "secret-destination", Err: os.ErrPermission}, ErrorInternal, false},
+		{"open denied", &os.PathError{Op: "open", Path: "secret-path", Err: os.ErrPermission}, ErrorInternal, false},
+		{"missing file", &os.PathError{Op: "open", Path: "secret-path", Err: os.ErrNotExist}, ErrorNotFound, false},
+		{"network", &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("connection refused")}, ErrorNetwork, true},
+		{"HTTP", &url.Error{Op: "Get", URL: "https://example.invalid", Err: errors.New("transport failed")}, ErrorNetwork, true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			err := operationError(fmt.Errorf("operation: %w", test.cause))
+			var typed *OperationError
+			if !errors.As(err, &typed) || typed.Kind != test.kind || typed.Retryable != test.retry || !errors.Is(err, test.cause) {
+				t.Fatalf("classification = %#v, want %s retry=%t with original cause", typed, test.kind, test.retry)
+			}
+			if err.Error() != string(test.kind) {
+				t.Fatalf("public error = %q, want %q", err.Error(), test.kind)
+			}
+		})
+	}
+}
 
 func TestParseURL(t *testing.T) {
 	tests := []struct {

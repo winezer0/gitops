@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net"
 	"net/url"
+	"os"
 	"strings"
 )
 
@@ -84,6 +85,15 @@ func classifyError(err error) (ErrorKind, bool) {
 		return ErrorWorktreeDirty, false
 	case errors.Is(err, ErrGitUnavailable):
 		return ErrorEngineUnavailable, true
+	}
+	// Filesystem wrappers also implement net.Error; classify them before transports.
+	var pathError *os.PathError
+	var linkError *os.LinkError
+	if errors.As(err, &pathError) || errors.As(err, &linkError) {
+		if errors.Is(err, os.ErrNotExist) {
+			return ErrorNotFound, false
+		}
+		return ErrorInternal, false
 	}
 	var networkError net.Error
 	var urlError *url.Error
