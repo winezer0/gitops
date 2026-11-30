@@ -82,27 +82,28 @@ func monitorWorkspaceSize(ctx context.Context, root string, maximum int64, cance
 }
 
 const (
-	workspaceRenameAttempts = 10
-	workspaceRenameDelay    = 25 * time.Millisecond
+	messageWorkspaceCleanup = "clean staged workspace %q: %w"
+	workspaceFileAttempts   = 10
+	workspaceFileDelay      = 25 * time.Millisecond
 	windowsAccessDenied     = syscall.Errno(5)
 	windowsSharingViolation = syscall.Errno(32)
 	windowsLockViolation    = syscall.Errno(33)
 )
 
-// renameWorkspace retries only Windows file-lock errors with bounded, cancellable waits.
-func renameWorkspace(ctx context.Context, source, destination string, rename func(string, string) error) error {
+// retryWorkspaceOperation bounds Windows file-lock retries and respects cancellation.
+func retryWorkspaceOperation(ctx context.Context, operation func() error) error {
 	for attempt := 1; ; attempt++ {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		err := rename(source, destination)
-		if err == nil || runtime.GOOS != "windows" || attempt >= workspaceRenameAttempts {
+		err := operation()
+		if err == nil || runtime.GOOS != "windows" || attempt >= workspaceFileAttempts {
 			return err
 		}
 		if !errors.Is(err, windowsAccessDenied) && !errors.Is(err, windowsSharingViolation) && !errors.Is(err, windowsLockViolation) {
 			return err
 		}
-		timer := time.NewTimer(time.Duration(attempt) * workspaceRenameDelay)
+		timer := time.NewTimer(time.Duration(attempt) * workspaceFileDelay)
 		select {
 		case <-ctx.Done():
 			timer.Stop()
@@ -112,10 +113,30 @@ func renameWorkspace(ctx context.Context, source, destination string, rename fun
 	}
 }
 
+// renameWorkspace applies the shared file-lock policy to directory publication.
+func renameWorkspace(ctx context.Context, source, destination string, rename func(string, string) error) error {
+	return retryWorkspaceOperation(ctx, func() error { return rename(source, destination) })
+}
+
+// cleanupWorkspace preserves both the operation failure and any bounded cleanup failure.
+func cleanupWorkspace(path string, operationErr error, removeAll func(string) error) error {
+	err := retryWorkspaceOperation(context.Background(), func() error { return removeAll(path) })
+	if err != nil {
+		return errors.Join(operationErr, operationError(fmt.Errorf(messageWorkspaceCleanup, path, err)))
+	}
+	return operationErr
+}
+
+// workspaceFilesystem keeps failure injection local to the publication transaction.
+type workspaceFilesystem struct {
+	rename    func(string, string) error
+	removeAll func(string) error
+}
+
 // publishWorkspace publishes atomically and restores the original even after cancellation.
-func publishWorkspace(ctx context.Context, staging, destination string, replaceExisting bool) error {
+func publishWorkspace(ctx context.Context, staging, destination string, replaceExisting bool, files workspaceFilesystem) error {
 	if !replaceExisting {
-		return renameWorkspace(ctx, staging, destination, os.Rename)
+		return renameWorkspace(ctx, staging, destination, files.rename)
 	}
 	parent := filepath.Dir(destination)
 	backup, err := os.MkdirTemp(parent, "."+filepath.Base(destination)+".gitops-backup-")
@@ -125,16 +146,16 @@ func publishWorkspace(ctx context.Context, staging, destination string, replaceE
 	if err := os.Remove(backup); err != nil {
 		return err
 	}
-	if err := renameWorkspace(ctx, destination, backup, os.Rename); err != nil {
+	if err := renameWorkspace(ctx, destination, backup, files.rename); err != nil {
 		return err
 	}
-	if err := renameWorkspace(ctx, staging, destination, os.Rename); err != nil {
-		if restoreErr := renameWorkspace(context.WithoutCancel(ctx), backup, destination, os.Rename); restoreErr != nil {
+	if err := renameWorkspace(ctx, staging, destination, files.rename); err != nil {
+		if restoreErr := renameWorkspace(context.WithoutCancel(ctx), backup, destination, files.rename); restoreErr != nil {
 			return errors.Join(fmt.Errorf("publish staged workspace: %w", err), fmt.Errorf("original workspace remains at %q: %w", backup, restoreErr))
 		}
 		return fmt.Errorf("publish staged workspace: %w", err)
 	}
-	if err := os.RemoveAll(backup); err != nil {
+	if err := retryWorkspaceOperation(context.WithoutCancel(ctx), func() error { return files.removeAll(backup) }); err != nil {
 		return fmt.Errorf("new workspace was published but backup %q could not be removed: %w", backup, err)
 	}
 	return nil

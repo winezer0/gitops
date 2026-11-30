@@ -150,7 +150,9 @@ func (client *Client) Clone(ctx context.Context, request CloneRequest) (cloneRes
 	if err != nil {
 		return CloneResult{}, operationError(err)
 	}
-	defer os.RemoveAll(staging)
+	defer func() {
+		returnErr = cleanupWorkspace(staging, returnErr, os.RemoveAll)
+	}()
 	request.Destination = staging
 	maxBytes := client.config.MaxCloneBytes
 	if request.MaxBytes > 0 {
@@ -207,7 +209,7 @@ func (client *Client) Clone(ctx context.Context, request CloneRequest) (cloneRes
 	if err != nil {
 		return CloneResult{}, operationError(err)
 	}
-	if err := publishWorkspace(ctx, staging, destination, exists); err != nil {
+	if err := publishWorkspace(ctx, staging, destination, exists, workspaceFilesystem{rename: os.Rename, removeAll: os.RemoveAll}); err != nil {
 		return CloneResult{}, operationError(err)
 	}
 	result.Path = destination

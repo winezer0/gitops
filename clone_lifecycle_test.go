@@ -24,7 +24,7 @@ func TestWorkspaceRenamePolicy(t *testing.T) {
 		{"success", nil, 0, false},
 		{"access denied recovers", windowsAccessDenied, 2, false},
 		{"sharing violation recovers", windowsSharingViolation, 1, false},
-		{"lock violation exhausted", windowsLockViolation, workspaceRenameAttempts, false},
+		{"lock violation exhausted", windowsLockViolation, workspaceFileAttempts, false},
 		{"permanent failure", os.ErrNotExist, 1, false},
 		{"cancelled during retry", windowsSharingViolation, 1, true},
 	} {
@@ -51,8 +51,8 @@ func TestWorkspaceRenamePolicy(t *testing.T) {
 			if runtime.GOOS == "windows" && test.cause != os.ErrNotExist && test.failures > 0 {
 				wantCalls = test.failures + 1
 				wantErr = false
-				if test.failures == workspaceRenameAttempts {
-					wantCalls = workspaceRenameAttempts
+				if test.failures == workspaceFileAttempts {
+					wantCalls = workspaceFileAttempts
 					wantErr = true
 				}
 				if test.cancel {
@@ -107,7 +107,7 @@ func TestPublishWorkspace(t *testing.T) {
 			if mode == "cancel" {
 				cancel()
 			}
-			err := publishWorkspace(ctx, staging, destination, replace)
+			err := publishWorkspace(ctx, staging, destination, replace, workspaceFilesystem{rename: os.Rename, removeAll: os.RemoveAll})
 			want := "new"
 			if mode == "rollback" || mode == "cancel" {
 				want = "original"

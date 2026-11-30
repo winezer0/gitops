@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.0.6] - 2026-12-01
+
+- Preserve clone staging-cleanup failures alongside the original operation error, with bounded Windows file-lock retries independent of caller cancellation.
+- Apply the same retry policy to backup removal and cover cancellation after backup, restore failure, and retained recovery copies.
+
 ## [0.0.5] - 2026-11-30
 
 - Retry transient Windows directory-publication locks with bounded, cancellable waits; preserve rollback after cancellation.
