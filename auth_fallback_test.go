@@ -305,6 +305,48 @@ func TestHTTPSFallbackURLUsesRepositoryHostAndPath(t *testing.T) {
 	}
 }
 
+func TestHTTPSFallbackUsesExplicitRequestCredential(t *testing.T) {
+	repository, err := ParseURL("ssh://git@git.example.test/group/repo.git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, err := NewClient(Config{CredentialFor: func(string) (Credential, error) {
+		return Credential{Token: "configured-token"}, nil
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	explicit := Credential{Username: "request-user", Token: "request-token"}
+	_, got, err := client.prepareHTTPSFallback(context.Background(), repository, &explicit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Username != explicit.Username || got.Token != explicit.Token {
+		t.Fatalf("HTTPS fallback credential = %#v, want %#v", got, explicit)
+	}
+}
+
+func TestSSHFallbackUsesExplicitRequestCredential(t *testing.T) {
+	repository, err := ParseURL("https://git.example.test/group/repo.git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, err := NewClient(Config{CredentialFor: func(string) (Credential, error) {
+		return Credential{}, ErrCredentialNotConfigured
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	explicit := Credential{Username: "git", SSHPrivateKey: []byte("request-key")}
+	_, got, err := client.prepareSSHFallback(context.Background(), repository, &explicit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got.SSHPrivateKey) != string(explicit.SSHPrivateKey) || got.Username != explicit.Username {
+		t.Fatalf("SSH fallback credential = %#v, want %#v", got, explicit)
+	}
+}
+
 type connectionCounterListener struct {
 	net.Listener
 	connections atomic.Int32

@@ -58,7 +58,7 @@ func (client *Client) Probe(ctx context.Context, request ProbeRequest) (ProbeRes
 	result, err := (goGitEngine{config: client.config}).Probe(ctx, repository, request, credential, timeout, proxyURL)
 	if err != nil {
 		if client.shouldFallbackSSH(repository, credential, err) && ctx.Err() == nil {
-			sshRepository, sshCredential, fallbackErr := client.prepareSSHFallback(ctx, repository)
+			sshRepository, sshCredential, fallbackErr := client.prepareSSHFallback(ctx, repository, request.Credential)
 			if fallbackErr == nil {
 				result, fallbackErr = (goGitEngine{config: client.config}).Probe(ctx, sshRepository, request, sshCredential, timeout, "")
 			}
@@ -71,7 +71,7 @@ func (client *Client) Probe(ctx context.Context, request ProbeRequest) (ProbeRes
 				result.Diagnostic = &diagnostic
 			}
 		} else if client.shouldFallbackHTTPS(repository, credential, err) && ctx.Err() == nil {
-			httpsRepository, httpsCredential, fallbackErr := client.prepareHTTPSFallback(ctx, repository)
+			httpsRepository, httpsCredential, fallbackErr := client.prepareHTTPSFallback(ctx, repository, request.Credential)
 			if fallbackErr == nil {
 				proxyURL, fallbackErr = client.proxy(ctx, httpsRepository.Transport)
 			}
@@ -181,6 +181,7 @@ func (client *Client) Clone(ctx context.Context, request CloneRequest) (cloneRes
 		monitorResult <- monitorWorkspaceSize(monitorContext, staging, maxBytes, cancelClone)
 	}()
 	result, err := client.clone(cloneContext, repository, request, credential)
+	transportRepository, transportCredential := repository, credential
 	fallbackUsed := false
 	fallbackCredentialSource := ""
 	if err != nil && (client.shouldFallbackSSH(repository, credential, err) || client.shouldFallbackHTTPS(repository, credential, err)) && cloneContext.Err() == nil {
@@ -191,9 +192,9 @@ func (client *Client) Clone(ctx context.Context, request CloneRequest) (cloneRes
 			fallbackErr := error(nil)
 			sshFallback := client.shouldFallbackSSH(repository, credential, err)
 			if sshFallback {
-				fallbackRepository, fallbackCredential, fallbackErr = client.prepareSSHFallback(cloneContext, repository)
+				fallbackRepository, fallbackCredential, fallbackErr = client.prepareSSHFallback(cloneContext, repository, request.Credential)
 			} else {
-				fallbackRepository, fallbackCredential, fallbackErr = client.prepareHTTPSFallback(cloneContext, repository)
+				fallbackRepository, fallbackCredential, fallbackErr = client.prepareHTTPSFallback(cloneContext, repository, request.Credential)
 				if fallbackErr == nil {
 					fallbackProxy, fallbackErr = client.proxy(cloneContext, fallbackRepository.Transport)
 				}
@@ -212,6 +213,7 @@ func (client *Client) Clone(ctx context.Context, request CloneRequest) (cloneRes
 			} else {
 				err = nil
 				fallbackUsed = true
+				transportRepository, transportCredential = fallbackRepository, fallbackCredential
 				if sshFallback {
 					fallbackCredentialSource = sshCredentialSource(client.config, fallbackCredential)
 				} else {
@@ -222,7 +224,7 @@ func (client *Client) Clone(ctx context.Context, request CloneRequest) (cloneRes
 		}
 	}
 	if err == nil && request.RecurseSubmodules {
-		err = client.cloneSubmodules(cloneContext, request, repository, credential, staging)
+		err = client.cloneSubmodules(cloneContext, request, transportRepository, transportCredential, staging)
 	}
 	cancelMonitor()
 	monitorErr := <-monitorResult

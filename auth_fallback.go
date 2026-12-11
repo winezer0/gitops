@@ -22,10 +22,17 @@ func (client *Client) shouldFallbackSSH(repository Repository, credential Creden
 	return client.config.FallbackSSHOnHTTPSAuthFailure && repository.Transport == "https" && hasSSHCredential && errorKind(err) == ErrorAuthentication
 }
 
-func (client *Client) prepareSSHFallback(ctx context.Context, repository Repository) (Repository, Credential, error) {
+func (client *Client) prepareSSHFallback(ctx context.Context, repository Repository, explicit ...*Credential) (Repository, Credential, error) {
 	sshURL, err := sshFallbackURL(repository)
 	if err != nil {
 		return Repository{}, Credential{}, err
+	}
+	if len(explicit) > 0 && explicit[0] != nil {
+		credential, err := sshCredentialOnly(*explicit[0])
+		if err != nil {
+			return Repository{}, Credential{}, err
+		}
+		return client.prepare(ctx, sshURL, &credential)
 	}
 	fallbackClient := &Client{config: client.config}
 	if resolve := client.config.CredentialForRepository; resolve != nil {
@@ -56,12 +63,32 @@ func (client *Client) shouldFallbackHTTPS(repository Repository, credential Cred
 		(kind == ErrorAuthentication || kind == ErrorCredentialMissing)
 }
 
-func (client *Client) prepareHTTPSFallback(ctx context.Context, repository Repository) (Repository, Credential, error) {
+func (client *Client) prepareHTTPSFallback(ctx context.Context, repository Repository, explicit ...*Credential) (Repository, Credential, error) {
 	httpsURL, err := httpsFallbackURL(repository)
 	if err != nil {
 		return Repository{}, Credential{}, err
 	}
+	if len(explicit) > 0 && explicit[0] != nil {
+		credential, err := httpsCredentialOnly(*explicit[0])
+		if err != nil {
+			return Repository{}, Credential{}, err
+		}
+		return client.prepare(ctx, httpsURL, &credential)
+	}
 	return client.prepare(ctx, httpsURL)
+}
+
+func httpsCredentialOnly(credential Credential) (Credential, error) {
+	if credential.Token == "" && credential.Password == "" {
+		return Credential{}, ErrCredentialNotConfigured
+	}
+	return Credential{
+		Username: credential.Username,
+		Password: credential.Password,
+		Token:    credential.Token,
+		Provider: credential.Provider,
+		APIURL:   credential.APIURL,
+	}, nil
 }
 
 func httpsFallbackURL(repository Repository) (string, error) {
