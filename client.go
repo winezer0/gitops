@@ -70,6 +70,22 @@ func (client *Client) Probe(ctx context.Context, request ProbeRequest) (ProbeRes
 				diagnostic := fallbackSuccessDiagnostic(repository, result.ResolvedRef, timeout, time.Since(started), sshCredentialSource(client.config, sshCredential))
 				result.Diagnostic = &diagnostic
 			}
+		} else if client.shouldFallbackHTTPS(repository, credential, err) && ctx.Err() == nil {
+			httpsRepository, httpsCredential, fallbackErr := client.prepareHTTPSFallback(ctx, repository)
+			if fallbackErr == nil {
+				proxyURL, fallbackErr = client.proxy(ctx, httpsRepository.Transport)
+			}
+			if fallbackErr == nil {
+				result, fallbackErr = (goGitEngine{config: client.config}).Probe(ctx, httpsRepository, request, httpsCredential, timeout, proxyURL)
+			}
+			if fallbackErr != nil {
+				err = httpsFallbackFailure(err, fallbackErr, repository, request.Ref, timeout, time.Since(started))
+			} else {
+				err = nil
+				result.Repository = repository
+				diagnostic := httpsFallbackSuccessDiagnostic(repository, result.ResolvedRef, timeout, time.Since(started))
+				result.Diagnostic = &diagnostic
+			}
 		}
 	}
 	if err != nil {
@@ -167,22 +183,40 @@ func (client *Client) Clone(ctx context.Context, request CloneRequest) (cloneRes
 	result, err := client.clone(cloneContext, repository, request, credential)
 	fallbackUsed := false
 	fallbackCredentialSource := ""
-	if err != nil && client.shouldFallbackSSH(repository, credential, err) && cloneContext.Err() == nil {
+	if err != nil && (client.shouldFallbackSSH(repository, credential, err) || client.shouldFallbackHTTPS(repository, credential, err)) && cloneContext.Err() == nil {
 		if clearErr := clearStagingDirectory(staging); clearErr != nil {
 			err = operationError(fmt.Errorf("prepare SSH retry workspace: %w", clearErr))
 		} else {
-			sshRepository, sshCredential, fallbackErr := client.prepareSSHFallback(cloneContext, repository)
+			fallbackRepository, fallbackCredential, fallbackProxy := Repository{}, Credential{}, ""
+			fallbackErr := error(nil)
+			sshFallback := client.shouldFallbackSSH(repository, credential, err)
+			if sshFallback {
+				fallbackRepository, fallbackCredential, fallbackErr = client.prepareSSHFallback(cloneContext, repository)
+			} else {
+				fallbackRepository, fallbackCredential, fallbackErr = client.prepareHTTPSFallback(cloneContext, repository)
+				if fallbackErr == nil {
+					fallbackProxy, fallbackErr = client.proxy(cloneContext, fallbackRepository.Transport)
+				}
+			}
 			if fallbackErr == nil {
-				result, fallbackErr = client.clone(cloneContext, sshRepository, request, sshCredential)
+				result, fallbackErr = (goGitEngine{config: client.config}).Clone(cloneContext, fallbackRepository, request, fallbackCredential, timeout, fallbackProxy)
 			}
 			if fallbackErr != nil {
-				err = fallbackFailure(err, fallbackErr, repository, request.Ref, timeout, time.Since(started))
+				if sshFallback {
+					err = fallbackFailure(err, fallbackErr, repository, request.Ref, timeout, time.Since(started))
+				} else {
+					err = httpsFallbackFailure(err, fallbackErr, repository, request.Ref, timeout, time.Since(started))
+				}
 			} else if restoreErr := restoreWorkspaceOrigin(staging, repository); restoreErr != nil {
 				err = operationError(restoreErr)
 			} else {
 				err = nil
 				fallbackUsed = true
-				fallbackCredentialSource = sshCredentialSource(client.config, sshCredential)
+				if sshFallback {
+					fallbackCredentialSource = sshCredentialSource(client.config, fallbackCredential)
+				} else {
+					fallbackCredentialSource = "configured HTTPS credential"
+				}
 				result.Repository = repository
 			}
 		}
@@ -215,7 +249,11 @@ func (client *Client) Clone(ctx context.Context, request CloneRequest) (cloneRes
 	result.Path = destination
 	diagnostic := Diagnostic{Code: "git_clone_succeeded", Phase: "checkout", Message: "Git repository was cloned successfully.", Host: repository.Host, Ref: result.ResolvedRef, Transport: repository.Transport, Duration: time.Since(started), Timeout: timeout}
 	if fallbackUsed {
-		diagnostic = fallbackSuccessDiagnostic(repository, result.ResolvedRef, timeout, time.Since(started), fallbackCredentialSource)
+		if repository.Transport == "https" {
+			diagnostic = fallbackSuccessDiagnostic(repository, result.ResolvedRef, timeout, time.Since(started), fallbackCredentialSource)
+		} else {
+			diagnostic = httpsFallbackSuccessDiagnostic(repository, result.ResolvedRef, timeout, time.Since(started))
+		}
 	}
 	emitProgress(request.OnEvent, OperationEvent{Kind: EventDiagnostic, Operation: "clone", Engine: result.Engine, Diagnostic: &diagnostic})
 	return result, operationError(err)
@@ -381,12 +419,6 @@ func (client *Client) prepare(ctx context.Context, raw string, explicit ...*Cred
 	}
 	if !explicitProvided && err == nil && !credentialHasSecret(credential) && repository.Transport == "ssh" && !client.config.DiscoverSSHKeys {
 		return Repository{}, Credential{}, ErrCredentialNotConfigured
-	}
-	if err == nil && repository.Transport == "https" && (len(credential.SSHPrivateKey) > 0 || credential.SSHPrivateKeyPath != "") {
-		err = fmt.Errorf("SSH credentials cannot be used with HTTPS repositories")
-	}
-	if err == nil && repository.Transport == "ssh" && (credential.Token != "" || credential.Password != "") {
-		err = fmt.Errorf("HTTPS credentials cannot be used with SSH repositories")
 	}
 	return repository, credential, err
 }

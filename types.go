@@ -93,7 +93,7 @@ type Config struct {
 	// UseCredentialHelpers is retained for source compatibility. NewClient returns
 	// ErrCredentialHelpersUnsupported when it is enabled.
 	UseCredentialHelpers bool
-	// FallbackSSHOnHTTPSAuthFailure retries HTTPS authentication failures over SSH.
+	// FallbackSSHOnHTTPSAuthFailure enables switching Git transports after authentication failures when alternate credentials are available.
 	FallbackSSHOnHTTPSAuthFailure bool
 	// CredentialFor resolves credentials by host for compatibility. New code should
 	// use request credentials or CredentialForRepository.

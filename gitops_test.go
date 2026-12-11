@@ -338,16 +338,16 @@ func TestWorkspaceMonitorCancelsAtLimit(t *testing.T) {
 	}
 }
 
-func TestClientRejectsMismatchedCredentials(t *testing.T) {
+func TestClientAcceptsCredentialsForAlternateTransport(t *testing.T) {
 	client, err := NewClient(Config{CredentialFor: func(string) (Credential, error) {
 		return Credential{SSHPrivateKey: []byte("private key")}, nil
 	}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, _, err = client.prepare(context.Background(), "https://git.example.test/repo.git")
-	if err == nil || errors.Is(err, ErrGitUnavailable) {
-		t.Fatalf("mismatched credential error = %v", err)
+	_, credential, err := client.prepare(context.Background(), "https://git.example.test/repo.git")
+	if err != nil || string(credential.SSHPrivateKey) != "private key" {
+		t.Fatalf("alternate transport credential = %#v, error = %v", credential, err)
 	}
 }
 
