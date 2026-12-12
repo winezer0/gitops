@@ -37,7 +37,7 @@ func TestCloneStatCacheBasicCachesOnlyDirectories(t *testing.T) {
 		{name: "regular file", path: "file", wantCalls: 2},
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
-			path := filepath.Join(root, testCase.path)
+			path := filepath.Join(filesystem.root, testCase.path)
 			for range 2 {
 				if _, err := filesystem.Lstat(path); err != nil {
 					t.Fatal(err)
@@ -62,6 +62,7 @@ func TestCloneStatCacheBasicInvalidatesAcrossChroots(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	entry = filepath.Join(filesystem.root, "nested", "entry")
 	worktree := chroot.New(filesystem, filesystem.root)
 	nested, err := worktree.Chroot("nested")
 	if err != nil {
@@ -94,6 +95,7 @@ func TestCloneStatCacheBasicInvalidatesRenamedDirectories(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	entry = filepath.Join(filesystem.root, "nested", "entry")
 	worktree := chroot.New(filesystem, filesystem.root)
 	nested, err := worktree.Chroot("nested")
 	if err != nil {
@@ -109,7 +111,7 @@ func TestCloneStatCacheBasicInvalidatesRenamedDirectories(t *testing.T) {
 	if _, err := filesystem.Lstat(entry); !os.IsNotExist(err) {
 		t.Fatalf("Lstat old path after rename error = %v, want not-exist", err)
 	}
-	if _, err := filesystem.Lstat(filepath.Join(root, "nested", "moved")); err != nil {
+	if _, err := filesystem.Lstat(filepath.Join(filesystem.root, "nested", "moved")); err != nil {
 		t.Fatalf("Lstat new path after rename: %v", err)
 	}
 	if got := base.lstatCount(entry); got != 2 {
@@ -126,7 +128,7 @@ func TestCloneStatCacheBasicRejectsPathsOutsideRoot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	outside := filepath.Join(root, "..", "outside")
+	outside := filepath.Join(filesystem.root, "..", "outside")
 	if _, err := filesystem.Lstat(outside); !errors.Is(err, billy.ErrCrossedBoundary) {
 		t.Fatalf("Lstat outside root error = %v, want crossed-boundary", err)
 	}
