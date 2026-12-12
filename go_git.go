@@ -83,7 +83,11 @@ func (engine goGitEngine) Clone(ctx context.Context, repository Repository, requ
 	if commit == "" && isCommit(request.Ref) {
 		commit = request.Ref
 	}
-	options := &git.CloneOptions{URL: remoteURL, Auth: auth, Depth: depth, NoCheckout: len(request.SparsePaths) > 0, RecurseSubmodules: git.NoRecurseSubmodules, Tags: git.NoTags, SingleBranch: request.Ref != "" && !isCommit(request.Ref), ProxyOptions: proxy, CABundle: engine.config.CABundle}
+	// A pinned commit can differ from the branch head selected by Clone. Avoid
+	// materializing that intermediate tree; the requested commit is checked out
+	// after it has been resolved below. Sparse clones also require deferred checkout.
+	noCheckout := commit != "" || len(request.SparsePaths) > 0
+	options := &git.CloneOptions{URL: remoteURL, Auth: auth, Depth: depth, NoCheckout: noCheckout, RecurseSubmodules: git.NoRecurseSubmodules, Tags: git.NoTags, SingleBranch: request.Ref != "" && !isCommit(request.Ref), ProxyOptions: proxy, CABundle: engine.config.CABundle}
 	if request.OnProgress != nil || request.OnEvent != nil {
 		options.Progress = &progressWriter{engine: engine.Name(), operation: "clone", callback: request.OnProgress, observer: request.OnEvent}
 	}
@@ -103,7 +107,7 @@ func (engine goGitEngine) Clone(ctx context.Context, repository Repository, requ
 			options.Tags = git.AllTags
 		}
 	}
-	cloned, err := git.PlainCloneContext(ctx, request.Destination, false, options)
+	cloned, err := cloneContextWithStatCache(ctx, request.Destination, options)
 	if err != nil {
 		return CloneResult{}, err
 	}

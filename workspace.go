@@ -12,6 +12,8 @@ import (
 	"time"
 )
 
+const workspaceSizeCheckInterval = time.Second
+
 func checkWorkspaceSize(ctx context.Context, root string, maximum int64) error {
 	var total int64
 	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
@@ -66,17 +68,18 @@ func monitorWorkspaceSize(ctx context.Context, root string, maximum int64, cance
 		cancel()
 		return err
 	}
-	ticker := time.NewTicker(250 * time.Millisecond)
-	defer ticker.Stop()
+	timer := time.NewTimer(workspaceSizeCheckInterval)
+	defer timer.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-ticker.C:
+		case <-timer.C:
 			if err := checkWorkspaceSize(ctx, root, maximum); err != nil {
 				cancel()
 				return err
 			}
+			timer.Reset(workspaceSizeCheckInterval)
 		}
 	}
 }
