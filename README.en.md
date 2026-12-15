@@ -6,6 +6,8 @@ GitOps is a Go package for controlled probing, cloning, and validation of HTTP, 
 
 ## Features
 
+Set `Config.ProbeTransportsFor` to enable concurrent discovery for scheme-less addresses. The callback returns permitted transports (HTTP requires explicit inclusion), and `CredentialForRepository` resolves each candidate's independent credential. The first candidate that resolves the requested reference returns immediately and cancels the others without waiting for timeout or cleanup. Candidates share one deadline and connection limits of 32 globally and 4 per host. `ProbeResult.Attempts` reports candidate states and `Repository.URL` identifies the successful address. Clone uses the same discovery and selected address; `Config.ProbeTimeout` bounds pre-clone discovery (15 seconds by default). Without this callback, the defaults below apply.
+
 For a repository address without a scheme, `ParseURL` assumes HTTPS. `Client.Probe` and `Client.Clone` use `Credential.HTTPTransport` (`http` or `https`) for that address; an explicit URL scheme always wins. The same preference selects the default provider API scheme. An eligible SSH fallback always uses HTTPS. An explicit `Credential.APIURL` keeps its own scheme. Empty `HTTPTransport` retains the HTTPS default.
 
 When HTTP(S) reference lookup fails for a path without `.git`, GitOps checks the `.git` candidate once. A successful probe returns the effective URL in `ProbeResult.Repository.URL`; clone uses that candidate as its remote. Authentication, host validation, and timeout failures do not trigger this retry.
