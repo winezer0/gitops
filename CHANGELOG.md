@@ -1,6 +1,6 @@
 # 更新日志
 
-## 未发布
+## [0.0.10] - 2026-12-15
 
 - 支持显式 `http://` Git 仓库的探测、克隆及配置凭证，复用现有 HTTP(S) 传输和主机重定向校验；禁止 HTTPS 自动降级到 HTTP。
 - **破坏性变更**：将 `Config.FallbackSSHOnHTTPSAuthFailure` 更名为 `FallbackGitTransportOnAuthFailure`，使 HTTP 与 HTTPS 认证失败后的 SSH 回退使用同一配置。
