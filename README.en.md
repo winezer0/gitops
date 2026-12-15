@@ -124,7 +124,7 @@ go test ./...
 go vet ./...
 ```
 
-The default test suite needs no external repositories or credentials. It covers provider API routing and redirect rejection, request/repository credential precedence, HTTPS and SSH operations, unknown SSH host-key rejection, branch/tag/commit resolution, sparse worktree materialization, and clone destination cleanup after failures. GitHub Actions runs `go test ./...` and `go vet ./...` on Windows and Linux using the Go version declared in `go.mod`.
+The default test suite needs no external repositories or credentials. It covers provider API routing and redirect rejection, request/repository credential precedence, HTTP, HTTPS, and SSH operations, unknown SSH host-key rejection, branch/tag/commit resolution, sparse worktree materialization, and clone destination cleanup after failures. GitHub Actions runs `go test ./...` and `go vet ./...` on Windows and Linux using the Go version declared in `go.mod`.
 
 ## Optional external compatibility tests
 
