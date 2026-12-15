@@ -29,6 +29,7 @@ func TestCredentialAPIEndpointsForCommonProviders(t *testing.T) {
 		{name: "GitLab", host: "gitlab.example.test", hostName: "gitlab.example.test", credential: Credential{Provider: ProviderGitLab, Token: "token"}, endpoint: "https://gitlab.example.test/api/v4/user", header: "PRIVATE-TOKEN", value: "token"},
 		{name: "Gitea", host: "gitea.example.test", hostName: "gitea.example.test", credential: Credential{Provider: ProviderGitea, Token: "token"}, endpoint: "https://gitea.example.test/api/v1/user", header: "Authorization", value: "token token"},
 		{name: "Custom", host: "git.example.test", hostName: "git.example.test", credential: Credential{Provider: ProviderCustom, Token: "token", APIURL: "https://api.example.test/user"}, endpoint: "https://api.example.test/user", header: "Authorization", value: "Bearer token"},
+		{name: "Custom HTTP", host: "git.example.test", hostName: "git.example.test", credential: Credential{Provider: ProviderCustom, Token: "token", APIURL: "http://api.example.test/user"}, endpoint: "http://api.example.test/user", header: "Authorization", value: "Bearer token"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			endpoint, header, value, err := credentialAPIEndpoint(test.host, test.hostName, test.credential)
@@ -39,6 +40,26 @@ func TestCredentialAPIEndpointsForCommonProviders(t *testing.T) {
 				t.Fatalf("credential API route = (%q, %q, %q), want (%q, %q, %q)", endpoint, header, value, test.endpoint, test.header, test.value)
 			}
 		})
+	}
+}
+
+func TestHostCredentialUsesExplicitHTTPAPI(t *testing.T) {
+	const token = "http-api-test-token"
+	var received atomic.Bool
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		received.Store(request.Header.Get("Authorization") == "Bearer "+token)
+		writer.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+	host := strings.TrimPrefix(server.URL, "http://")
+	client, err := NewClient(Config{AllowedHosts: []string{host}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	credential := Credential{Provider: ProviderCustom, Token: token, APIURL: server.URL + "/user"}
+	result, err := client.TestHostCredential(context.Background(), CredentialTestRequest{Host: host, Credential: &credential})
+	if err != nil || result.CredentialStatus != CredentialStatusAccepted || !received.Load() {
+		t.Fatalf("HTTP API credential result = %#v, received = %t, error = %v", result, received.Load(), err)
 	}
 }
 

@@ -87,17 +87,17 @@ func (client *Client) testHostCredential(ctx context.Context, request Credential
 	if credential.Token == "" && credential.Password == "" {
 		return finish(CredentialStatusUnknown, ProfileAccessNotChecked, "git_host_credential_empty", "credential_lookup", "The saved Git credential has no usable secret.", "Update the host credential and save it before running the test.", false, nil)
 	}
-	return client.testHTTPSCredential(ctx, request, host, hostName, credential, timeout, finish)
+	return client.testHTTPCredential(ctx, request, host, hostName, credential, timeout, finish)
 }
 
-func (client *Client) testHTTPSCredential(ctx context.Context, request CredentialTestRequest, host, hostName string, credential Credential, timeout time.Duration, finish credentialTestFinisher) (CredentialTestResult, error) {
+func (client *Client) testHTTPCredential(ctx context.Context, request CredentialTestRequest, host, hostName string, credential Credential, timeout time.Duration, finish credentialTestFinisher) (CredentialTestResult, error) {
 	endpoint, header, value, err := credentialAPIEndpoint(host, hostName, credential)
 	if err != nil {
 		return finish(CredentialStatusUnknown, ProfileAccessNotChecked, "git_credential_api_not_configured", "api_configuration", err.Error(), "Choose the Git service provider or enter its HTTPS user API endpoint, then save the settings.", false, err)
 	}
 	parsedEndpoint, err := url.Parse(endpoint)
 	if err != nil || parsedEndpoint.Hostname() == "" {
-		return finish(CredentialStatusUnknown, ProfileAccessNotChecked, "git_credential_api_invalid", "api_configuration", "The configured Git credential API endpoint is invalid.", "Enter a valid HTTPS API endpoint without embedded credentials, query parameters, or fragments.", false, err)
+		return finish(CredentialStatusUnknown, ProfileAccessNotChecked, "git_credential_api_invalid", "api_configuration", "The configured Git credential API endpoint is invalid.", "Enter a valid HTTP or HTTPS API endpoint without embedded credentials, query parameters, or fragments.", false, err)
 	}
 	apiHost := normalizedURLHost(parsedEndpoint)
 	githubPublicAPI := credential.Provider == ProviderGitHub && hostName == "github.com" && normalizeHost(parsedEndpoint.Hostname()) == "api.github.com"
@@ -133,7 +133,7 @@ func (client *Client) testHTTPSCredential(ctx context.Context, request Credentia
 	emitProgress(request.OnEvent, OperationEvent{Kind: EventProgress, Operation: "credential_test", Phase: "api_request"})
 	apiRequest, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
-		return finish(CredentialStatusUnknown, ProfileAccessNotChecked, "git_credential_api_invalid", "api_configuration", "The configured Git credential API endpoint is invalid.", "Enter a valid HTTPS API endpoint.", false, err)
+		return finish(CredentialStatusUnknown, ProfileAccessNotChecked, "git_credential_api_invalid", "api_configuration", "The configured Git credential API endpoint is invalid.", "Enter a valid HTTP or HTTPS API endpoint.", false, err)
 	}
 	if credential.Token != "" {
 		apiRequest.Header.Set(header, value)
@@ -208,8 +208,8 @@ func credentialAPIEndpoint(host, hostName string, credential Credential) (string
 		}
 	}
 	parsed, err := url.ParseRequestURI(endpoint)
-	if err != nil || parsed.Scheme != "https" || parsed.Hostname() == "" || parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" {
-		return "", "", "", errors.New("HTTPS API endpoint must not contain credentials, query parameters, or fragments")
+	if err != nil || (parsed.Scheme != TransportHTTP && parsed.Scheme != TransportHTTPS) || parsed.Hostname() == "" || parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" {
+		return "", "", "", errors.New("HTTP API endpoint must not contain credentials, query parameters, or fragments")
 	}
 	header, value := "Authorization", "Bearer "+credential.Token
 	switch credential.Provider {

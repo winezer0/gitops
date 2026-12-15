@@ -4,7 +4,7 @@
 
 - 支持显式 `http://` Git 仓库的探测、克隆及配置凭证，复用现有 HTTP(S) 传输和主机重定向校验；禁止 HTTPS 自动降级到 HTTP。
 - **破坏性变更**：将 `Config.FallbackSSHOnHTTPSAuthFailure` 更名为 `FallbackGitTransportOnAuthFailure`，使 HTTP 与 HTTPS 认证失败后的 SSH 回退使用同一配置。
-- HTTP 会明文传输仓库内容及配置的凭证；无协议地址的默认协议由集成方决定。
+- HTTP 会明文传输仓库内容及配置的凭证；自定义凭证 API 地址可显式使用 HTTP，默认 API 仍为 HTTPS。无协议地址的默认协议由集成方决定。
 
 ## [0.0.9] - 2026-12-15
 
