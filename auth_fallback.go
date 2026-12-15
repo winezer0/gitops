@@ -13,7 +13,9 @@ import (
 )
 
 const (
-	sshFallbackTransport = "https->ssh"
+	sshFallbackTransport                       = "https->ssh"
+	gitTransportFallbackSucceededMessageFormat = "%s repository authentication was rejected; repository access succeeded over SSH."
+	gitTransportFallbackSucceededAdviceFormat  = "SSH credential source: %s. To use %s, verify that the token and account can read this repository. The user API credential test does not verify repository access."
 )
 
 func (client *Client) shouldFallbackSSH(repository Repository, credential Credential, err error) bool {
@@ -54,7 +56,7 @@ func (client *Client) shouldFallbackHTTPS(repository Repository, credential Cred
 }
 
 func (client *Client) prepareHTTPSFallback(ctx context.Context, repository Repository, explicit ...*Credential) (Repository, Credential, error) {
-	httpsURL, err := httpsFallbackURL(repository, client.configuredFallbackTransport(repository, explicit...))
+	httpsURL, err := httpsFallbackURL(repository)
 	if err != nil {
 		return Repository{}, Credential{}, err
 	}
@@ -66,18 +68,6 @@ func (client *Client) prepareHTTPSFallback(ctx context.Context, repository Repos
 		return client.prepare(ctx, httpsURL, &credential)
 	}
 	return client.prepare(ctx, httpsURL)
-}
-
-func (client *Client) configuredFallbackTransport(repository Repository, explicit ...*Credential) string {
-	if len(explicit) > 0 && explicit[0] != nil {
-		return preferredHTTPTransport(*explicit[0])
-	}
-	if client.config.CredentialForRepository != nil {
-		if credential, err := client.config.CredentialForRepository(repository); err == nil {
-			return preferredHTTPTransport(credential)
-		}
-	}
-	return TransportHTTPS
 }
 
 func httpsCredentialOnly(credential Credential) (Credential, error) {
@@ -157,10 +147,11 @@ func sshCredentialSource(config Config, credential Credential) string {
 }
 
 func fallbackSuccessDiagnostic(repository Repository, ref string, timeout, duration time.Duration, credentialSource string) Diagnostic {
+	transport := strings.ToUpper(repository.Transport)
 	return Diagnostic{
 		Code: "git_transport_fallback_succeeded", Phase: "ssh_fallback",
-		Message:        strings.ToUpper(repository.Transport) + " authentication was rejected; repository access succeeded over SSH.",
-		Recommendation: "SSH credential source: " + credentialSource + ".",
+		Message:        fmt.Sprintf(gitTransportFallbackSucceededMessageFormat, transport),
+		Recommendation: fmt.Sprintf(gitTransportFallbackSucceededAdviceFormat, credentialSource, transport),
 		Host:           limitedDiagnosticText(repository.Host, 255),
 		Ref:            limitedDiagnosticText(ref, 256),
 		Transport:      repository.Transport + "->ssh",

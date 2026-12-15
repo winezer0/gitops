@@ -76,7 +76,7 @@ type Credential struct {
 	Passphrase        string
 	Provider          string
 	APIURL            string
-	// HTTPTransport selects the default HTTP(S) scheme for shorthand URLs, provider APIs and SSH fallback.
+	// HTTPTransport selects the default HTTP(S) scheme for shorthand URLs and provider APIs. SSH fallback always uses HTTPS.
 	// Empty preserves the historical HTTPS default.
 	HTTPTransport string
 }
@@ -138,10 +138,12 @@ const (
 )
 
 type ProbeRequest struct {
-	URL           string
-	Ref           string
-	Credential    *Credential
-	Timeout       time.Duration
+	URL        string
+	Ref        string
+	Credential *Credential
+	Timeout    time.Duration
+	// MaxReferences limits the number of returned references in each category.
+	// A non-positive value uses the default limit of 100 per category.
 	MaxReferences int
 	OnEvent       func(OperationEvent)
 }
@@ -211,6 +213,8 @@ type Diagnostic struct {
 	Host           string
 	Ref            string
 	Transport      string
+	// HTTPStatusCode is the response status when an HTTP request reached a server.
+	HTTPStatusCode int
 	Duration       time.Duration
 	Timeout        time.Duration
 	Retryable      bool

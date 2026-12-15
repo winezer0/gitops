@@ -274,6 +274,37 @@ func TestCommitProbeReportsDeferredValidation(t *testing.T) {
 	}
 }
 
+func TestLimitReferencesAppliesMaximumPerCategory(t *testing.T) {
+	var output strings.Builder
+	output.WriteString("ref: refs/heads/main\tHEAD\n")
+	fmt.Fprintf(&output, "%s\trefs/heads/main\n", strings.Repeat("d", 40))
+	for index := 0; index < 10; index++ {
+		fmt.Fprintf(&output, "%s\trefs/heads/branch-%02d\n", strings.Repeat("a", 40), index)
+	}
+	for index := 0; index < 120; index++ {
+		fmt.Fprintf(&output, "%s\trefs/merge-requests/%d/head\n", strings.Repeat("b", 40), index)
+	}
+	for index := 0; index < 21; index++ {
+		fmt.Fprintf(&output, "%s\trefs/tags/v%02d\n", strings.Repeat("c", 40), index)
+	}
+	result, err := parseReferences(Repository{}, "main", []byte(output.String()), "go-git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	limitReferences(&result, 10)
+
+	counts := map[string]int{}
+	for _, reference := range result.References {
+		counts[reference.Type]++
+	}
+	if result.BranchCount != 11 || result.TagCount != 21 {
+		t.Fatalf("untruncated reference counts = branch %d, tag %d", result.BranchCount, result.TagCount)
+	}
+	if counts["branch"] != 10 || counts["other"] != 10 || counts["tag"] != 10 {
+		t.Fatalf("returned references per category = %#v, want 10 each", counts)
+	}
+}
+
 func TestClientAppliesHostValidationBeforeGit(t *testing.T) {
 	called := false
 	client, err := NewClient(Config{ValidateHost: func(_ context.Context, host string) error {

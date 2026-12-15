@@ -3,7 +3,11 @@ package gitops
 import (
 	"context"
 	"errors"
+	"net/http"
 	"time"
+
+	gitTransport "github.com/go-git/go-git/v5/plumbing/transport"
+	gitHTTP "github.com/go-git/go-git/v5/plumbing/transport/http"
 )
 
 func successDiagnostic(repository Repository, ref string, timeout, duration time.Duration) Diagnostic {
@@ -116,6 +120,22 @@ func limitedDiagnosticText(value string, maximum int) string {
 		return value
 	}
 	return value[:maximum]
+}
+
+func httpStatusCodeFromError(err error) int {
+	switch {
+	case errors.Is(err, gitTransport.ErrAuthenticationRequired):
+		return http.StatusUnauthorized
+	case errors.Is(err, gitTransport.ErrAuthorizationFailed):
+		return http.StatusForbidden
+	case errors.Is(err, gitTransport.ErrRepositoryNotFound):
+		return http.StatusNotFound
+	}
+	var responseError *gitHTTP.Err
+	if errors.As(err, &responseError) {
+		return responseError.StatusCode()
+	}
+	return 0
 }
 
 func errorKind(err error) ErrorKind {

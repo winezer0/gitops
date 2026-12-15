@@ -57,6 +57,7 @@ func (client *Client) Probe(ctx context.Context, request ProbeRequest) (ProbeRes
 		alternate, alternateCredential, prepareErr := client.prepare(ctx, candidate, request.Credential)
 		if prepareErr == nil {
 			alternateResult, alternateErr := (goGitEngine{config: client.config}).Probe(ctx, alternate, request, alternateCredential, timeout, proxyURL)
+			repository, credential, result, err = alternate, alternateCredential, alternateResult, alternateErr
 			if alternateErr == nil {
 				repository, credential, result, err = alternate, alternateCredential, alternateResult, nil
 				result.Diagnostic = &Diagnostic{Code: "git_repository_suffix_applied", Phase: "reference_lookup", Message: "Repository references were found after adding the .git suffix.", Recommendation: "Use the verified repository URL shown in this result.", Host: repository.Host, Transport: repository.Transport, Duration: time.Since(started), Timeout: timeout}
@@ -65,6 +66,7 @@ func (client *Client) Probe(ctx context.Context, request ProbeRequest) (ProbeRes
 	}
 	if err != nil {
 		if client.shouldFallbackSSH(repository, credential, err) && ctx.Err() == nil {
+			httpStatusCode := httpStatusCodeFromError(err)
 			sshRepository, sshCredential, fallbackErr := client.prepareSSHFallback(ctx, repository, request.Credential)
 			if fallbackErr == nil {
 				result, fallbackErr = (goGitEngine{config: client.config}).Probe(ctx, sshRepository, request, sshCredential, timeout, "")
@@ -75,9 +77,11 @@ func (client *Client) Probe(ctx context.Context, request ProbeRequest) (ProbeRes
 				err = nil
 				result.Repository = repository
 				diagnostic := fallbackSuccessDiagnostic(repository, result.ResolvedRef, timeout, time.Since(started), sshCredentialSource(client.config, sshCredential))
+				diagnostic.HTTPStatusCode = httpStatusCode
 				result.Diagnostic = &diagnostic
 			}
 		} else if client.shouldFallbackHTTPS(repository, credential, err) && ctx.Err() == nil {
+			httpStatusCode := httpStatusCodeFromError(err)
 			httpsRepository, httpsCredential, fallbackErr := client.prepareHTTPSFallback(ctx, repository, request.Credential)
 			if fallbackErr == nil {
 				proxyURL, fallbackErr = client.proxy(ctx, httpsRepository.Transport)
@@ -86,11 +90,12 @@ func (client *Client) Probe(ctx context.Context, request ProbeRequest) (ProbeRes
 				result, fallbackErr = (goGitEngine{config: client.config}).Probe(ctx, httpsRepository, request, httpsCredential, timeout, proxyURL)
 			}
 			if fallbackErr != nil {
-				err = httpsFallbackFailure(err, fallbackErr, repository, request.Ref, timeout, time.Since(started), preferredHTTPTransport(credential))
+				err = httpsFallbackFailure(err, fallbackErr, repository, request.Ref, timeout, time.Since(started), TransportHTTPS)
 			} else {
 				err = nil
 				result.Repository = repository
 				diagnostic := httpsFallbackSuccessDiagnostic(repository, result.ResolvedRef, timeout, time.Since(started), httpsRepository.Transport)
+				diagnostic.HTTPStatusCode = httpStatusCode
 				result.Diagnostic = &diagnostic
 			}
 		}
@@ -193,6 +198,7 @@ func (client *Client) Clone(ctx context.Context, request CloneRequest) (cloneRes
 			alternate, alternateCredential, prepareErr := client.prepare(cloneContext, candidate, request.Credential)
 			if prepareErr == nil {
 				alternateResult, alternateErr := client.clone(cloneContext, alternate, request, alternateCredential)
+				repository, credential, result, err = alternate, alternateCredential, alternateResult, alternateErr
 				if alternateErr == nil {
 					repository, credential, result, err = alternate, alternateCredential, alternateResult, nil
 				}
@@ -226,7 +232,7 @@ func (client *Client) Clone(ctx context.Context, request CloneRequest) (cloneRes
 				if sshFallback {
 					err = fallbackFailure(err, fallbackErr, repository, request.Ref, timeout, time.Since(started))
 				} else {
-					err = httpsFallbackFailure(err, fallbackErr, repository, request.Ref, timeout, time.Since(started), preferredHTTPTransport(credential))
+					err = httpsFallbackFailure(err, fallbackErr, repository, request.Ref, timeout, time.Since(started), TransportHTTPS)
 				}
 			} else if restoreErr := restoreWorkspaceOrigin(staging, repository); restoreErr != nil {
 				err = operationError(restoreErr)
@@ -560,6 +566,7 @@ func (client *Client) proxy(ctx context.Context, transport string) (string, erro
 
 func (client *Client) probeFailure(result ProbeResult, err error, phase string, repository Repository, ref string, timeout time.Duration, started time.Time, observer func(OperationEvent)) (ProbeResult, error) {
 	diagnostic := diagnosticForError(err, phase, repository, ref, timeout, time.Since(started))
+	diagnostic.HTTPStatusCode = httpStatusCodeFromError(err)
 	result.Diagnostic = &diagnostic
 	emitProgress(observer, OperationEvent{Kind: EventDiagnostic, Operation: "probe", Engine: result.Engine, Diagnostic: &diagnostic})
 	return result, &OperationError{Kind: errorKind(err), Retryable: diagnostic.Retryable, Cause: err, Diagnostic: &diagnostic}

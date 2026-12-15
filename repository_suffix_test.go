@@ -97,7 +97,14 @@ func TestProbeTriesGitSuffixAfterHTTPServerFailure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, _ = client.Probe(context.Background(), ProbeRequest{URL: server.URL + "/group/repo"})
+	result, probeErr := client.Probe(context.Background(), ProbeRequest{URL: server.URL + "/group/repo"})
+	if ErrorCode(probeErr) != string(ErrorAuthentication) || result.Diagnostic == nil || result.Diagnostic.HTTPStatusCode != http.StatusUnauthorized {
+		t.Fatalf("suffix authentication failure = %#v, %v", result.Diagnostic, probeErr)
+	}
+	_, cloneErr := client.Clone(context.Background(), CloneRequest{URL: server.URL + "/group/repo", Destination: filepath.Join(t.TempDir(), "checkout")})
+	if ErrorCode(cloneErr) != string(ErrorAuthentication) {
+		t.Fatalf("suffix clone failure = %v, want authentication", cloneErr)
+	}
 	if suffixRequests.Load() == 0 {
 		t.Fatal("the .git candidate was not requested after HTTP 500")
 	}

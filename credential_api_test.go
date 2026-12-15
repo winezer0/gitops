@@ -105,6 +105,9 @@ func TestTestHostCredentialAuthenticatesWithoutLeakingSecrets(t *testing.T) {
 	if result.CredentialStatus != CredentialStatusAccepted || result.ProfileAccess != ProfileAccessAllowed || result.Diagnostic.Code != "git_credential_authenticated" {
 		t.Fatalf("host credential result = %#v", result)
 	}
+	if want := "The configured provider user API accepted the saved token and allowed access to the user profile; this does not verify repository access."; result.Diagnostic.Message != want {
+		t.Fatalf("credential test message = %q, want %q", result.Diagnostic.Message, want)
+	}
 	if got := receivedHeader.Load(); got != "Bearer "+token {
 		t.Fatalf("provider API authorization = %v", got)
 	}
@@ -156,6 +159,7 @@ func TestTestHostCredentialClassifiesScopeAndRedirectFailures(t *testing.T) {
 			http.Redirect(writer, request, target.URL+"/user", http.StatusFound)
 		default:
 			writer.WriteHeader(http.StatusUnauthorized)
+			_, _ = writer.Write([]byte(`{"error":"private service response detail"}`))
 		}
 	}))
 	defer server.Close()
@@ -170,17 +174,29 @@ func TestTestHostCredentialClassifiesScopeAndRedirectFailures(t *testing.T) {
 	if scope.CredentialStatus != CredentialStatusAccepted || scope.ProfileAccess != ProfileAccessInsufficientScope || scope.Diagnostic.Code != "git_credential_api_scope_insufficient" {
 		t.Fatalf("insufficient-scope result = %#v", scope)
 	}
+	if scope.Diagnostic.HTTPStatusCode != http.StatusForbidden {
+		t.Fatalf("insufficient-scope HTTP status = %d, want %d", scope.Diagnostic.HTTPStatusCode, http.StatusForbidden)
+	}
 	redirectCredential := Credential{Provider: ProviderCustom, Token: "api-secret", APIURL: server.URL + "/redirect"}
 	redirect, err := client.TestHostCredential(context.Background(), CredentialTestRequest{Host: host, Credential: &redirectCredential})
 	assertCredentialTestFailure(t, err, "git_credential_api_redirect")
 	if redirect.CredentialStatus != CredentialStatusUnknown || redirect.ProfileAccess != ProfileAccessNotChecked || redirected.Load() != 0 {
 		t.Fatalf("redirect result = %#v, target requests = %d", redirect, redirected.Load())
 	}
+	if redirect.Diagnostic.HTTPStatusCode != http.StatusFound {
+		t.Fatalf("redirect HTTP status = %d, want %d", redirect.Diagnostic.HTTPStatusCode, http.StatusFound)
+	}
 	deniedCredential := Credential{Provider: ProviderCustom, Token: "api-secret", APIURL: server.URL + "/denied"}
 	denied, err := client.TestHostCredential(context.Background(), CredentialTestRequest{Host: host, Credential: &deniedCredential})
 	assertCredentialTestFailure(t, err, "git_credential_api_denied")
 	if denied.CredentialStatus != CredentialStatusUnknown || denied.ProfileAccess != ProfileAccessDenied {
 		t.Fatalf("unauthorized user API result = %#v", denied)
+	}
+	if denied.Diagnostic.HTTPStatusCode != http.StatusUnauthorized {
+		t.Fatalf("unauthorized user API HTTP status = %d, want %d", denied.Diagnostic.HTTPStatusCode, http.StatusUnauthorized)
+	}
+	if strings.Contains(denied.Diagnostic.Message, "private service response detail") || strings.Contains(err.Error(), "private service response detail") {
+		t.Fatal("credential diagnostics exposed the API response body")
 	}
 }
 

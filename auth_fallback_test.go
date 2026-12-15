@@ -32,6 +32,7 @@ func TestAuthenticationFailureWithConfiguredTokenIsNotRetried(t *testing.T) {
 		receivedCredential.Store(ok && requestUsername == username && requestToken == token)
 		writer.Header().Set("WWW-Authenticate", `Basic realm="gitops-test"`)
 		writer.WriteHeader(http.StatusUnauthorized)
+		_, _ = writer.Write([]byte("private service response detail"))
 	}))
 	listener := &connectionCounterListener{Listener: server.Listener}
 	server.Listener = listener
@@ -69,9 +70,15 @@ func TestAuthenticationFailureWithConfiguredTokenIsNotRetried(t *testing.T) {
 	if err != nil {
 		t.Fatal("failed to create test Git client")
 	}
-	_, err = client.Probe(context.Background(), ProbeRequest{URL: url})
+	probe, err := client.Probe(context.Background(), ProbeRequest{URL: url})
 	if ErrorCode(err) != string(ErrorAuthentication) {
 		t.Fatalf("authentication error code = %s, want %s", ErrorCode(err), ErrorAuthentication)
+	}
+	if probe.Diagnostic == nil || probe.Diagnostic.HTTPStatusCode != http.StatusUnauthorized {
+		t.Fatalf("authentication diagnostic HTTP status = %#v, want %d", probe.Diagnostic, http.StatusUnauthorized)
+	}
+	if strings.Contains(probe.Diagnostic.Message, "private service response detail") || strings.Contains(err.Error(), "private service response detail") {
+		t.Fatal("authentication diagnostics exposed the server response body")
 	}
 	if strings.Contains(err.Error(), token) {
 		t.Fatal("authentication error exposed the test token")
@@ -146,7 +153,7 @@ func TestShouldFallbackHTTPSRequiresConfiguredHTTPSCredential(t *testing.T) {
 	}
 }
 
-func TestSSHFallbackUsesConfiguredHTTPTransport(t *testing.T) {
+func TestSSHFallbackAlwaysUsesHTTPS(t *testing.T) {
 	client, err := NewClient(Config{CredentialForRepository: func(Repository) (Credential, error) {
 		return Credential{Token: "token", HTTPTransport: TransportHTTP}, nil
 	}})
@@ -158,7 +165,7 @@ func TestSSHFallbackUsesConfiguredHTTPTransport(t *testing.T) {
 		t.Fatal(err)
 	}
 	fallback, _, err := client.prepareHTTPSFallback(context.Background(), repository)
-	if err != nil || fallback.URL != "http://git.example.test/group/repo.git" {
+	if err != nil || fallback.URL != "https://git.example.test/group/repo.git" {
 		t.Fatalf("fallback = %#v, %v", fallback, err)
 	}
 }
@@ -175,6 +182,40 @@ func TestFallbackFailureDiagnosticDoesNotExposeOriginalError(t *testing.T) {
 	}
 	if strings.Contains(operationError.Diagnostic.Message, secret) || strings.Contains(operationError.Diagnostic.Recommendation, secret) {
 		t.Fatal("fallback diagnostic exposed credential data")
+	}
+}
+
+func TestFallbackSuccessDiagnosticExplainsRepositoryAccessBoundary(t *testing.T) {
+	tests := []struct {
+		name      string
+		transport string
+		want      string
+	}{
+		{
+			name:      "HTTP",
+			transport: TransportHTTP,
+			want:      "HTTP repository authentication was rejected; repository access succeeded over SSH.",
+		},
+		{
+			name:      "HTTPS",
+			transport: TransportHTTPS,
+			want:      "HTTPS repository authentication was rejected; repository access succeeded over SSH.",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			diagnostic := fallbackSuccessDiagnostic(
+				Repository{Host: "git.example.test", Transport: test.transport},
+				"main", time.Minute, time.Second, "local SSH config and key discovery",
+			)
+			if diagnostic.Code != "git_transport_fallback_succeeded" || diagnostic.Message != test.want {
+				t.Fatalf("fallback diagnostic = %#v", diagnostic)
+			}
+			wantRecommendation := "SSH credential source: local SSH config and key discovery. To use " + test.name + ", verify that the token and account can read this repository. The user API credential test does not verify repository access."
+			if diagnostic.Recommendation != wantRecommendation {
+				t.Fatalf("fallback recommendation = %q, want %q", diagnostic.Recommendation, wantRecommendation)
+			}
+		})
 	}
 }
 
@@ -272,6 +313,9 @@ func TestHTTPSAuthenticationFailureFallsBackToSSHForProbeAndClone(t *testing.T) 
 	}
 	if probe.Repository.Transport != "https" || probe.Diagnostic == nil || probe.Diagnostic.Transport != sshFallbackTransport {
 		t.Fatalf("probe did not preserve the source URL and fallback diagnostic: %#v", probe)
+	}
+	if probe.Diagnostic.HTTPStatusCode != http.StatusUnauthorized {
+		t.Fatalf("fallback diagnostic HTTP status = %d, want %d", probe.Diagnostic.HTTPStatusCode, http.StatusUnauthorized)
 	}
 	if !strings.Contains(probe.Diagnostic.Recommendation, "local SSH config and key discovery") {
 		t.Fatalf("fallback diagnostic did not identify the SSH credential source: %#v", probe.Diagnostic)

@@ -91,10 +91,19 @@ func parseReferences(repository Repository, requested string, output []byte, eng
 }
 
 func limitReferences(result *ProbeResult, maximum int) {
-	if maximum <= 0 || len(result.References) <= maximum {
+	if maximum <= 0 {
 		return
 	}
-	result.References = result.References[:maximum]
+	counts := make(map[string]int)
+	limited := make([]Reference, 0, len(result.References))
+	for _, reference := range result.References {
+		if counts[reference.Type] >= maximum {
+			continue
+		}
+		counts[reference.Type]++
+		limited = append(limited, reference)
+	}
+	result.References = limited
 }
 
 func isCommit(value string) bool { return commitPattern.MatchString(value) }

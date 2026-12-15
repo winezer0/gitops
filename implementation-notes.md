@@ -6,6 +6,11 @@
 - 原 `FallbackSSHOnHTTPSAuthFailure` 直接更名为 `FallbackGitTransportOnAuthFailure` 并迁移调用方，HTTP/HTTPS 认证失败时可按原策略尝试 SSH；SSH 的备用传输仍为 HTTPS。此项为源码破坏性变更，不保留兼容字段。
 - 显式 HTTP URL 可携带配置的凭证，传输为明文；自建服务可显式配置 HTTP 用户 API 地址，未配置时仍默认 HTTPS。无协议输入的默认解释由集成方决定，TanSpec 仍默认补为 HTTPS。
 
+## Git 凭证与仓库权限诊断（2026-12-15）
+
+- `TestHostCredential` 的成功只表示服务商用户 API 接受令牌并允许读取用户资料；实际仓库读取权限由 `Probe` 针对指定仓库验证。
+- HTTP(S) 认证失败后 SSH 回退成功的诊断会明确 HTTP(S) 仓库认证失败，并提示用户 API 测试不能证明仓库读取权限；不新增凭证校验入口或重复认证实现。
+
 ## SSH 首次信任与诊断（2026-12-15）
 
 - API 收口移除仅为兼容保留的 `Config.UseCredentialHelpers`、`Config.CredentialFor`、`ErrCredentialHelpersUnsupported`、`EventProcess` 和 `ProcessSnapshot`；移除只包装 `Probe` 的 `TestCredential`。这些是源码破坏性变更，调用方统一改用 `CredentialForRepository`、请求级 `Credential` 和 `Probe`，不保留适配层。
@@ -59,3 +64,18 @@
 - Credential.HTTPTransport 是调用方提供的 HTTP/HTTPS 偏好，空值保持 HTTPS；显式仓库 URL 与显式 APIURL 优先。无协议仓库地址先按 HTTPS 解析主机并读取凭证，再按偏好确定实际传输。
 - SSH 回退沿用原有资格判断，目标协议来自同一凭证偏好。HTTP(S) 引用读取失败时仅对无 .git 路径重试一次，成功结果携带实际 URL；克隆对同类失败使用相同候选。
 - 验证：本地 Git HTTP CGI 仓库的无后缀 500、带后缀成功场景覆盖探测与克隆；`go test ./...` 通过。
+\n\n## Git 引用上限与 HTTP 状态诊断（2026-12-15）
+
+- `ProbeRequest.MaxReferences` 按 `branch`、`tag`、`other` 类别分别限额，计数仍反映服务端公布的总量，避免其他引用耗尽标签返回配额。
+- 仓库探测和主机用户 API 认证结果通过 `Diagnostic.HTTPStatusCode` 返回 HTTP 状态码；TanSpec 可据此给出本地化原因。只返回状态码和分类说明，不显示响应正文。\n- HTTP 仓库状态码从 go-git 的认证、授权和 HTTP 响应错误中提取；不包装 `http.Transport`，保留 go-git 对 CA 证书和代理的配置能力。\n
+
+## Git suffix retry diagnostics (2026-12-15)
+
+- Probe and Clone retain the suffixed attempt result, including authentication failures, so HTTP 500 from the original URL cannot mask HTTP 401 or prevent SSH fallback.
+- Regression covers HTTP 500 followed by HTTP 401 for both operations. Private API token acceptance does not establish Git Basic authentication support.
+
+
+## SSH 回退固定为 HTTPS（2026-12-15）
+
+- 移除 SSH 回退协议选择，SSH 回退固定使用 HTTPS，旧 SSH 配置中的 HTTP 偏好不再生效。HTTP Token 自身的协议路由保持有效。
+- TanSpec 主机凭证标题复用现有帮助组件，解释 GitLab 8.1.2 Private Token 与 Git HTTP 的兼容限制及 SSH 使用方式。

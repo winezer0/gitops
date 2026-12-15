@@ -1,6 +1,6 @@
 # GitOps
 
-无协议仓库地址默认使用 HTTPS。`Client.Probe` 和 `Client.Clone` 可从 `Credential.HTTPTransport` 读取主机的 HTTP/HTTPS 偏好；显式地址协议始终优先。该偏好也用于默认凭证 API 和满足原有条件的 SSH 回退，显式 `APIURL` 保持自身协议。未配置偏好时继续使用 HTTPS。
+无协议仓库地址默认使用 HTTPS。`Client.Probe` 和 `Client.Clone` 可从 `Credential.HTTPTransport` 读取主机的 HTTP/HTTPS 偏好；显式地址协议始终优先。该偏好也用于默认凭证 API；满足原有条件的 SSH 回退固定使用 HTTPS，显式 `APIURL` 保持自身协议。未配置偏好时继续使用 HTTPS。
 
 HTTP(S) 仓库读取引用失败且地址未带 `.git` 时，会验证一次追加 `.git` 的地址。探测结果通过 `ProbeResult.Repository.URL` 返回实际成功的地址，克隆使用同一候选地址。认证、主机校验和超时错误不触发此重试。
 

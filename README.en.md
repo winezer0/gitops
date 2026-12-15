@@ -6,7 +6,7 @@ GitOps is a Go package for controlled probing, cloning, and validation of HTTP, 
 
 ## Features
 
-For a repository address without a scheme, `ParseURL` assumes HTTPS. `Client.Probe` and `Client.Clone` use `Credential.HTTPTransport` (`http` or `https`) for that address; an explicit URL scheme always wins. The same preference selects the default provider API scheme and an eligible SSH-to-HTTP(S) fallback. An explicit `Credential.APIURL` keeps its own scheme. Empty `HTTPTransport` retains the HTTPS default.
+For a repository address without a scheme, `ParseURL` assumes HTTPS. `Client.Probe` and `Client.Clone` use `Credential.HTTPTransport` (`http` or `https`) for that address; an explicit URL scheme always wins. The same preference selects the default provider API scheme. An eligible SSH fallback always uses HTTPS. An explicit `Credential.APIURL` keeps its own scheme. Empty `HTTPTransport` retains the HTTPS default.
 
 When HTTP(S) reference lookup fails for a path without `.git`, GitOps checks the `.git` candidate once. A successful probe returns the effective URL in `ProbeResult.Repository.URL`; clone uses that candidate as its remote. Authentication, host validation, and timeout failures do not trigger this retry.
 

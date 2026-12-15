@@ -17,7 +17,10 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
-const credentialResponseLimit = 16 << 10
+const (
+	credentialResponseLimit      = 16 << 10
+	credentialAcceptedAPIMessage = "The configured provider user API accepted the saved token and allowed access to the user profile; this does not verify repository access."
+)
 
 type credentialTestFinisher func(CredentialStatus, ProfileAccessStatus, string, string, string, string, bool, error) (CredentialTestResult, error)
 
@@ -29,6 +32,7 @@ func credentialTestSucceeded(credentialStatus CredentialStatus, profileAccess Pr
 func (client *Client) testHostCredential(ctx context.Context, request CredentialTestRequest) (result CredentialTestResult, returnErr error) {
 	started := time.Now()
 	timeout := client.requestTimeout(request.Timeout)
+	httpStatusCode := 0
 	if request.Timeout < 0 {
 		return CredentialTestResult{}, operationError(fmt.Errorf("credential test timeout must not be negative"))
 	}
@@ -43,7 +47,7 @@ func (client *Client) testHostCredential(ctx context.Context, request Credential
 			CheckedAt:        time.Now().UTC(),
 			Diagnostic: Diagnostic{
 				Code: code, Phase: phase, Message: message, Recommendation: recommendation,
-				Host: host, Transport: transport, Duration: time.Since(started), Timeout: timeout, Retryable: retryable,
+				Host: host, Transport: transport, HTTPStatusCode: httpStatusCode, Duration: time.Since(started), Timeout: timeout, Retryable: retryable,
 			},
 		}
 		emitProgress(request.OnEvent, OperationEvent{Kind: EventDiagnostic, Operation: "credential_test", Diagnostic: &value.Diagnostic})
@@ -93,14 +97,14 @@ func (client *Client) testHostCredential(ctx context.Context, request Credential
 	if credential.Token == "" && credential.Password == "" {
 		return finish(CredentialStatusUnknown, ProfileAccessNotChecked, "git_host_credential_empty", "credential_lookup", "The saved Git credential has no usable secret.", "Update the host credential and save it before running the test.", false, nil)
 	}
-	result, err = client.testHTTPCredential(ctx, request, host, hostName, credential, timeout, finish)
+	result, err = client.testHTTPCredential(ctx, request, host, hostName, credential, timeout, &httpStatusCode, finish)
 	if endpoint, _, _, endpointErr := credentialAPIEndpoint(host, hostName, credential); endpointErr == nil {
 		result.APIURL = endpoint
 	}
 	return result, err
 }
 
-func (client *Client) testHTTPCredential(ctx context.Context, request CredentialTestRequest, host, hostName string, credential Credential, timeout time.Duration, finish credentialTestFinisher) (CredentialTestResult, error) {
+func (client *Client) testHTTPCredential(ctx context.Context, request CredentialTestRequest, host, hostName string, credential Credential, timeout time.Duration, httpStatusCode *int, finish credentialTestFinisher) (CredentialTestResult, error) {
 	endpoint, header, value, err := credentialAPIEndpoint(host, hostName, credential)
 	if err != nil {
 		return finish(CredentialStatusUnknown, ProfileAccessNotChecked, "git_credential_api_not_configured", "api_configuration", err.Error(), "Choose the Git service provider or enter its HTTPS user API endpoint, then save the settings.", false, err)
@@ -169,10 +173,11 @@ func (client *Client) testHTTPCredential(ctx context.Context, request Credential
 		return finish(CredentialStatusUnknown, ProfileAccessNotChecked, "git_credential_api_unreachable", "api_request", "The credential API could not be reached.", "Check the API endpoint, TLS certificate, DNS, firewall, and Git proxy settings.", true, err)
 	}
 	defer response.Body.Close()
+	*httpStatusCode = response.StatusCode
 	responseBody, _ := io.ReadAll(io.LimitReader(response.Body, credentialResponseLimit))
 	switch {
 	case response.StatusCode >= http.StatusOK && response.StatusCode < http.StatusMultipleChoices:
-		return finish(CredentialStatusAccepted, ProfileAccessAllowed, "git_credential_authenticated", "authentication", "The Git host accepted the saved HTTPS credential and allowed access to the user profile.", "", false, nil)
+		return finish(CredentialStatusAccepted, ProfileAccessAllowed, "git_credential_authenticated", "authentication", credentialAcceptedAPIMessage, "", false, nil)
 	case response.StatusCode == http.StatusUnauthorized:
 		message := "The provider user API did not authorize this credential request."
 		recommendation := "Check credential validity, expiration, provider selection, and host mapping. Use repository probing to verify repository access."
