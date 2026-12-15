@@ -69,6 +69,8 @@ Credentials are resolved in this order: the request's explicit credential, `Cred
 
 The Go engine verifies HTTPS certificates by default and requires an explicit SSH host-key trust source, such as configured `known_hosts` files or an application callback. Local SSH config and key discovery are opt-in through `DiscoverSSHKeys`. Do not put keys or tokens in repository URLs.
 
+Applications can set `SSHTrustOnFirstUseFile` to a persistent `known_hosts` path to record a host key on first contact. Later connections reload this file and reject changed keys; the connection also fails if the key cannot be saved. With this option unset, strict verification remains in effect. Keep the directory persistent and restrict write access to the service account.
+
 To automatically support HTTPS URLs with locally configured SSH keys, enable `FallbackSSHOnHTTPSAuthFailure`. GitOps tries the original HTTPS URL first and only tries SSH for the same host and repository path after an authentication rejection when no HTTPS token or password is configured. The HTTPS port is not reused; SSH uses the local SSH configuration or port 22. Network, TLS, missing-repository, and invalid-reference failures do not trigger fallback. SSH remains subject to the host allowlist and host-key verification. Diagnostics report both attempt results and the SSH credential source without exposing key paths; an explicitly configured HTTPS token or password is never bypassed.
 
 A hostname-only entry in `AllowedHosts` permits custom ports on that host. An entry that includes a port restricts access to that port. Server applications should configure both `AllowedHosts` and `ValidateHost` to apply DNS and SSRF policies before repository, provider API, and submodule requests.
@@ -130,7 +132,7 @@ Provide test repositories through one of these environment variables: `GITOPS_TE
 
 Private-repository cases can be expanded with `GITOPS_TEST_PRIVATE_REF_MATRIX=1` (default ref, branches, tags, and commits), `GITOPS_TEST_PRIVATE_NEGATIVE=1` (missing/wrong credentials and refs), or `GITOPS_TEST_PRIVATE_USER_API=1` (GitLab user-profile API, which skips repository probing and cloning in that case). The ref matrix uses a 2-minute timeout.
 
-For SSH, set `GITOPS_TEST_PRIVATE_URL` to an SSH clone URL, such as `git@git.example.org:team/repo.git`, and provide a private-key file. Set `GITOPS_TEST_SSH_DISCOVERY=1` to enable local SSH key discovery or `GITOPS_TEST_SSH_USER_KNOWN_HOSTS=1` to enable the user's `known_hosts`. Host-key verification remains strict; unknown keys must be added to a configured trust source through a trusted process.
+For SSH, set `GITOPS_TEST_PRIVATE_URL` to an SSH clone URL, such as `git@git.example.org:team/repo.git`, and provide a private-key file. Set `GITOPS_TEST_SSH_DISCOVERY=1` to enable local SSH key discovery or `GITOPS_TEST_SSH_USER_KNOWN_HOSTS=1` to enable the user's `known_hosts`. Unknown keys are rejected by default; applications that explicitly enable trust on first use record unknown keys and continue rejecting changed keys.
 
 ## Local repository analysis
 

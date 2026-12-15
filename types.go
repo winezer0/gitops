@@ -27,6 +27,7 @@ var (
 	ErrSSHHostKeyTrustNotConfigured = errors.New("SSH host key trust is not configured")
 	ErrSSHHostKeyNotTrusted         = errors.New("SSH host key is not trusted")
 	ErrSSHHostKeyChanged            = errors.New("SSH host key changed")
+	ErrSSHHostKeyStoreFailed        = errors.New("SSH host key could not be saved")
 	ErrCommitUnavailableAtDepth     = errors.New("requested Git commit is unavailable at the requested shallow depth")
 	ErrSSHKeyPassphraseMissing      = errors.New("encrypted SSH private key requires a passphrase")
 	ErrSSHIdentityLimit             = errors.New("SSH identity candidate limit exceeded")
@@ -108,6 +109,9 @@ type Config struct {
 	UseUserSSHKnownHosts bool
 	// SSHHostKeyCallback can provide application-managed host-key trust, including pinned keys.
 	SSHHostKeyCallback ssh.HostKeyCallback
+	// SSHTrustOnFirstUseFile records unknown SSH host keys in this persistent known_hosts file.
+	// Existing keys remain subject to strict verification.
+	SSHTrustOnFirstUseFile string
 	// DiscoverSSHKeys opts into reading the user's SSH config and private-key files.
 	DiscoverSSHKeys bool
 	// SSHConfigDir overrides the default ~/.ssh directory when SSH identity discovery is enabled.

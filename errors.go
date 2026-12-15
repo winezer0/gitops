@@ -73,6 +73,8 @@ func classifyError(err error) (ErrorKind, bool) {
 		return ErrorCredentialMissing, false
 	case errors.Is(err, ErrSSHIdentityLimit):
 		return ErrorResourceLimit, false
+	case errors.Is(err, ErrSSHHostKeyStoreFailed):
+		return ErrorInternal, false
 	case errors.Is(err, ErrSSHHostKeyNotTrusted), errors.Is(err, ErrSSHHostKeyChanged):
 		return ErrorAuthentication, false
 	case errors.Is(err, ErrUnsupported):

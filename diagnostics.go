@@ -74,6 +74,18 @@ func diagnosticForError(err error, phase string, repository Repository, ref stri
 		diagnostic.Message = "Git remote did not respond before the operation timeout."
 		diagnostic.Recommendation = "Check network, VPN, firewall, and proxy connectivity, then increase the operation timeout if needed."
 		diagnostic.Retryable = true
+	case errors.Is(err, ErrSSHHostKeyChanged):
+		diagnostic.Code, diagnostic.Phase = "git_ssh_host_key_changed", "host_key_validation"
+		diagnostic.Message = "The SSH host key differs from the trusted key."
+		diagnostic.Recommendation = "Confirm the server key change before removing the old known_hosts entry."
+	case errors.Is(err, ErrSSHHostKeyNotTrusted):
+		diagnostic.Code, diagnostic.Phase = "git_ssh_host_key_unknown", "host_key_validation"
+		diagnostic.Message = "The SSH host key is not trusted."
+		diagnostic.Recommendation = "Enable SSH trust on first use or add this host to known_hosts."
+	case errors.Is(err, ErrSSHHostKeyStoreFailed):
+		diagnostic.Code, diagnostic.Phase = "git_ssh_host_key_store_failed", "host_key_validation"
+		diagnostic.Message = "The SSH host key could not be saved."
+		diagnostic.Recommendation = "Check that the configured trust directory is writable and has available space."
 	case kind == ErrorAuthentication:
 		diagnostic.Code, diagnostic.Phase = "credential_rejected", "authentication"
 		diagnostic.Message = "Repository credentials were rejected or do not grant read access."

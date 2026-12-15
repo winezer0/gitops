@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -23,6 +25,8 @@ import (
 )
 
 const gitOpsSSHProtocol = "gitops-ssh"
+
+var sshTrustOnFirstUseMu sync.Mutex
 
 func init() {
 	transportclient.InstallProtocol(gitOpsSSHProtocol, goGitSSHTransport{})
@@ -202,7 +206,7 @@ func quoteRemotePath(value string) string {
 	return "'" + strings.ReplaceAll(value, "'", "'\\''") + "'"
 }
 
-func (config Config) sshHostKeyCallback() (ssh.HostKeyCallback, error) {
+func (config Config) sshHostKeyCallback(onFirstTrust func(string, ssh.PublicKey)) (ssh.HostKeyCallback, error) {
 	callback := config.SSHHostKeyCallback
 	if callback == nil {
 		var err error
@@ -210,13 +214,20 @@ func (config Config) sshHostKeyCallback() (ssh.HostKeyCallback, error) {
 		case len(config.SSHKnownHostsFiles) > 0:
 			callback, err = gitSSH.NewKnownHostsCallback(config.SSHKnownHostsFiles...)
 		case config.UseUserSSHKnownHosts:
-			callback, err = gitSSH.NewKnownHostsCallback()
-		default:
+			if config.SSHTrustOnFirstUseFile == "" {
+				callback, err = gitSSH.NewKnownHostsCallback()
+			} else {
+				callback, err = availableUserSSHKnownHostsCallback()
+			}
+		case config.SSHTrustOnFirstUseFile == "":
 			return nil, ErrSSHHostKeyTrustNotConfigured
 		}
 		if err != nil {
 			return nil, fmt.Errorf("load SSH known_hosts: %w", err)
 		}
+	}
+	if config.SSHTrustOnFirstUseFile != "" {
+		callback = trustSSHHostOnFirstUse(callback, config.SSHTrustOnFirstUseFile, onFirstTrust)
 	}
 	return func(host string, remote net.Addr, key ssh.PublicKey) error {
 		if err := callback(host, remote, key); err != nil {
@@ -231,6 +242,85 @@ func (config Config) sshHostKeyCallback() (ssh.HostKeyCallback, error) {
 		}
 		return nil
 	}, nil
+}
+
+// availableUserSSHKnownHostsCallback loads existing user trust files when present.
+func availableUserSSHKnownHostsCallback() (ssh.HostKeyCallback, error) {
+	files := filepath.SplitList(os.Getenv("SSH_KNOWN_HOSTS"))
+	if len(files) == 0 {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return nil, err
+		}
+		files = []string{filepath.Join(home, ".ssh", "known_hosts"), "/etc/ssh/ssh_known_hosts"}
+	}
+	available := make([]string, 0, len(files))
+	for _, file := range files {
+		if _, err := os.Stat(file); err == nil {
+			available = append(available, file)
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return nil, err
+		}
+	}
+	if len(available) == 0 {
+		return nil, nil
+	}
+	return gitSSH.NewKnownHostsCallback(available...)
+}
+
+// trustSSHHostOnFirstUse stores unknown keys before permitting SSH authentication.
+func trustSSHHostOnFirstUse(trusted ssh.HostKeyCallback, path string, onFirstTrust func(string, ssh.PublicKey)) ssh.HostKeyCallback {
+	return func(host string, remote net.Addr, key ssh.PublicKey) error {
+		if trusted != nil {
+			if err := trusted(host, remote, key); err == nil || !knownhosts.IsHostUnknown(err) {
+				return err
+			}
+		}
+		sshTrustOnFirstUseMu.Lock()
+		firstTrusted := false
+		defer func() {
+			sshTrustOnFirstUseMu.Unlock()
+			if firstTrusted && onFirstTrust != nil {
+				onFirstTrust(host, key)
+			}
+		}()
+		if _, err := os.Stat(path); err == nil {
+			stored, loadErr := gitSSH.NewKnownHostsCallback(path)
+			if loadErr != nil {
+				return fmt.Errorf("%w: load known_hosts: %w", ErrSSHHostKeyStoreFailed, loadErr)
+			}
+			if checkErr := stored(host, remote, key); checkErr == nil || !knownhosts.IsHostUnknown(checkErr) {
+				return checkErr
+			}
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("%w: inspect known_hosts: %w", ErrSSHHostKeyStoreFailed, err)
+		}
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			return fmt.Errorf("%w: create trust directory: %w", ErrSSHHostKeyStoreFailed, err)
+		}
+		normalizedHost := knownhosts.Normalize(host)
+		if strings.ContainsAny(normalizedHost, " \t\r\n,") {
+			return fmt.Errorf("%w: invalid SSH host name", ErrSSHHostKeyStoreFailed)
+		}
+		file, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+		if err != nil {
+			return fmt.Errorf("%w: open known_hosts: %w", ErrSSHHostKeyStoreFailed, err)
+		}
+		line := knownhosts.Line([]string{host}, key) + "\n"
+		_, writeErr := file.WriteString(line)
+		if writeErr == nil {
+			writeErr = file.Sync()
+		}
+		closeErr := file.Close()
+		if writeErr != nil {
+			return fmt.Errorf("%w: write known_hosts: %w", ErrSSHHostKeyStoreFailed, writeErr)
+		}
+		if closeErr != nil {
+			return fmt.Errorf("%w: close known_hosts: %w", ErrSSHHostKeyStoreFailed, closeErr)
+		}
+		firstTrusted = true
+		return nil
+	}
 }
 
 func classifySSHHostKeyError(err error) error {

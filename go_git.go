@@ -20,6 +20,11 @@ import (
 
 type goGitEngine struct{ config Config }
 
+type sshAuthEventSink struct {
+	observer  func(OperationEvent)
+	operation string
+}
+
 func (goGitEngine) Name() string { return "go-git" }
 
 func (engine goGitEngine) Probe(ctx context.Context, repository Repository, request ProbeRequest, credential Credential, timeout time.Duration, proxyURL string) (ProbeResult, error) {
@@ -31,7 +36,7 @@ func (engine goGitEngine) Probe(ctx context.Context, repository Repository, requ
 	if err != nil {
 		return ProbeResult{}, err
 	}
-	auth, err := authMethod(repository, credential, engine.config, timeout)
+	auth, err := authMethod(repository, credential, engine.config, timeout, sshAuthEventSink{observer: request.OnEvent, operation: "probe"})
 	if err != nil {
 		return ProbeResult{}, err
 	}
@@ -67,7 +72,7 @@ func (engine goGitEngine) Clone(ctx context.Context, repository Repository, requ
 	if err != nil {
 		return CloneResult{}, err
 	}
-	auth, err := authMethod(repository, credential, engine.config, timeout)
+	auth, err := authMethod(repository, credential, engine.config, timeout, sshAuthEventSink{observer: request.OnEvent, operation: "clone"})
 	if err != nil {
 		return CloneResult{}, err
 	}
@@ -225,7 +230,7 @@ func goGitOpen(path string) (*git.Repository, error) {
 	return repository, err
 }
 
-func authMethod(repository Repository, credential Credential, config Config, timeout time.Duration) (transport.AuthMethod, error) {
+func authMethod(repository Repository, credential Credential, config Config, timeout time.Duration, sink sshAuthEventSink) (transport.AuthMethod, error) {
 	if repository.Transport == "https" {
 		if credential.Token == "" && credential.Password == "" {
 			return nil, nil
@@ -287,7 +292,19 @@ func authMethod(repository Repository, credential Credential, config Config, tim
 		}
 		authMethods = []ssh.AuthMethod{ssh.PublicKeys(signers...)}
 	}
-	callback, err := config.sshHostKeyCallback()
+	var onFirstTrust func(string, ssh.PublicKey)
+	if sink.observer != nil {
+		onFirstTrust = func(host string, key ssh.PublicKey) {
+			diagnostic := Diagnostic{
+				Code: "git_ssh_host_key_first_trusted", Phase: "host_key_validation",
+				Message:        "SSH host key " + ssh.FingerprintSHA256(key) + " was recorded on first use.",
+				Recommendation: "Review the recorded host key if this connection was unexpected.",
+				Host:           host, Transport: "ssh",
+			}
+			emitProgress(sink.observer, OperationEvent{Kind: EventDiagnostic, Operation: sink.operation, Diagnostic: &diagnostic})
+		}
+	}
+	callback, err := config.sshHostKeyCallback(onFirstTrust)
 	if err != nil {
 		return nil, err
 	}

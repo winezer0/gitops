@@ -69,6 +69,8 @@ fmt.Printf("resolved commit: %s\n", result.ResolvedCommit)
 
 Go 引擎默认验证 HTTPS 证书，并要求显式配置 SSH 主机密钥信任来源，例如 `known_hosts` 文件或应用回调。本机 SSH 配置和密钥发现通过 `DiscoverSSHKeys` 显式启用。不要将密钥或令牌放进仓库 URL。
 
+应用可设置 `SSHTrustOnFirstUseFile` 为持久化 `known_hosts` 路径，自动记录首次遇到的主机密钥。后续连接会重新读取该文件并拒绝已记录主机的密钥变化；记录失败时连接也会失败。不设置时仍使用原有严格校验。服务部署时应让该文件所在目录持久化，并限制其他用户的写入权限。
+
 需要自动兼容 HTTPS 地址和本机 SSH 密钥时，可启用 `FallbackSSHOnHTTPSAuthFailure`。GitOps 先尝试原 HTTPS 地址；仅在认证被拒绝且没有 HTTPS Token/密码时，才对同一主机和仓库路径尝试 SSH。HTTPS 端口不会沿用，SSH 端口使用 SSH 配置或默认端口 22。网络、TLS、仓库不存在或引用错误不会触发回退。SSH 仍须通过主机白名单和主机密钥校验；诊断会说明两次尝试结果和 SSH 凭证来源，但不会显示密钥路径。显式 HTTPS Token/密码认证失败时不会改用 SSH。
 
 `AllowedHosts` 中只写主机名时，允许该主机使用自定义端口；写入主机名和端口时，只允许该端口。服务端应用应同时配置 `AllowedHosts` 和 `ValidateHost`，以便在访问仓库、服务商 API 和子模块前应用 DNS 与 SSRF 安全策略。
@@ -130,7 +132,7 @@ go vet ./...
 
 私有仓库还可启用额外用例：`GITOPS_TEST_PRIVATE_REF_MATRIX=1` 测试默认引用、分支、标签和提交；`GITOPS_TEST_PRIVATE_NEGATIVE=1` 测试缺失/错误凭证和引用等失败路径；`GITOPS_TEST_PRIVATE_USER_API=1` 测试 GitLab 用户资料 API，并在该用例中跳过仓库探测和克隆。引用矩阵的超时为 2 分钟。
 
-SSH 测试可将 `GITOPS_TEST_PRIVATE_URL` 设为 SSH 克隆地址，例如 `git@git.example.org:team/repo.git`，并提供私钥文件。`GITOPS_TEST_SSH_DISCOVERY=1` 可启用本机 SSH 密钥发现，`GITOPS_TEST_SSH_USER_KNOWN_HOSTS=1` 可启用用户 `known_hosts`。主机密钥校验始终严格；未知主机密钥应通过可信流程加入已配置的信任源。
+SSH 测试可将 `GITOPS_TEST_PRIVATE_URL` 设为 SSH 克隆地址，例如 `git@git.example.org:team/repo.git`，并提供私钥文件。`GITOPS_TEST_SSH_DISCOVERY=1` 可启用本机 SSH 密钥发现，`GITOPS_TEST_SSH_USER_KNOWN_HOSTS=1` 可启用用户 `known_hosts`。默认严格拒绝未知主机密钥；应用显式启用首次信任后会记录未知密钥，已记录密钥变化仍会被拒绝。
 
 ## 本地仓库分析
 

@@ -118,7 +118,7 @@ func TestSSHDiscoveryIsOptInAndRevalidatesAliasTarget(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := authMethod(repository, Credential{}, Config{}, time.Second); !errors.Is(err, ErrCredentialNotConfigured) {
+	if _, err := authMethod(repository, Credential{}, Config{}, time.Second, sshAuthEventSink{}); !errors.Is(err, ErrCredentialNotConfigured) {
 		t.Fatalf("SSH discovery should be disabled by default, got %v", err)
 	}
 	client, err := NewClient(Config{

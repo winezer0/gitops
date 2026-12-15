@@ -242,7 +242,14 @@ func (client *Client) testSSHCredential(ctx context.Context, request CredentialT
 	}
 	sshURL := (&url.URL{Scheme: "ssh", User: url.User(username), Host: net.JoinHostPort(hostName, portOrDefault(port)), Path: "/"}).String()
 	repository := Repository{URL: sshURL, Host: host, Transport: "ssh"}
-	auth, err := authMethod(repository, credential, client.config, timeout)
+	var firstTrusted *Diagnostic
+	onEvent := func(event OperationEvent) {
+		if event.Diagnostic != nil && event.Diagnostic.Code == "git_ssh_host_key_first_trusted" {
+			firstTrusted = event.Diagnostic
+		}
+		emitProgress(request.OnEvent, event)
+	}
+	auth, err := authMethod(repository, credential, client.config, timeout, sshAuthEventSink{observer: onEvent, operation: "credential_test"})
 	if err != nil {
 		return finish(CredentialStatusUnknown, ProfileAccessNotChecked, "git_credential_setup_failed", "credential_setup", "The SSH credential or host-key trust could not be prepared.", "Check the private key, passphrase, and SSH host-key trust settings.", false, err)
 	}
@@ -271,6 +278,9 @@ func (client *Client) testSSHCredential(ctx context.Context, request CredentialT
 	if err == nil {
 		sshClient := ssh.NewClient(clientConnection, channels, requests)
 		_ = sshClient.Close()
+		if firstTrusted != nil {
+			return finish(CredentialStatusAccepted, ProfileAccessNotChecked, firstTrusted.Code, firstTrusted.Phase, firstTrusted.Message, firstTrusted.Recommendation, false, nil)
+		}
 		return finish(CredentialStatusAccepted, ProfileAccessNotChecked, "git_credential_authenticated", "authentication", "The Git host accepted the saved SSH key.", "", false, nil)
 	}
 	return finishSSHCredentialFailure(ctx, classifySSHHostKeyError(err), finish)
@@ -291,6 +301,8 @@ func finishSSHCredentialFailure(ctx context.Context, err error, finish credentia
 		return finish(CredentialStatusUnknown, ProfileAccessNotChecked, "git_ssh_host_key_changed", "host_key_validation", "The SSH host key differs from the trusted key.", "Verify the host key out of band before updating trusted keys.", false, err)
 	case errors.Is(err, ErrSSHHostKeyNotTrusted):
 		return finish(CredentialStatusUnknown, ProfileAccessNotChecked, "git_ssh_host_key_unknown", "host_key_validation", "The SSH host key is not trusted.", "Verify and add the host key to the configured trust source.", false, err)
+	case errors.Is(err, ErrSSHHostKeyStoreFailed):
+		return finish(CredentialStatusUnknown, ProfileAccessNotChecked, "git_ssh_host_key_store_failed", "host_key_validation", "The SSH host key could not be saved.", "Check that the trust directory is writable and has available space.", false, err)
 	default:
 		diagnostic := diagnosticForError(err, "authentication", Repository{}, "", 0, 0)
 		credentialStatus := CredentialStatusUnknown
