@@ -86,3 +86,26 @@
 
 - 移除 SSH 回退协议选择，SSH 回退固定使用 HTTPS，旧 SSH 配置中的 HTTP 偏好不再生效。HTTP Token 自身的协议路由保持有效。
 - TanSpec 主机凭证标题复用现有帮助组件，解释 GitLab 8.1.2 Private Token 与 Git HTTP 的兼容限制及 SSH 使用方式。
+
+## SSH repository failure diagnostics (2026-12-15)
+
+- Root cause: the in-process SSH transport drained stderr to io.Discard and returned only the advertised-reference decoder error. GitLab missing-project replies therefore became git_remote_failed / internal.
+- The transport now drains stderr into a bounded 8 KiB tail. On reference decoding failure it terminates the unusable transport, joins the exit/stderr workers, and maps recognized repository-unavailable messages to the transport repository-not-found sentinel while preserving decoder/exit causes. Raw remote stderr is not exposed in diagnostics. Cancellation and deadlines take precedence; unknown failures retain their original error chain.
+- Alternatives rejected: text matching in TanSpec would duplicate transport policy and cannot recover discarded stderr; exposing arbitrary remote stderr would leak untrusted server text.
+- Verified with deterministic SSH fixtures (missing project, unknown failure, deadline, cancellation), buffer bounds, existing SSH tests, and read-only live probes using local SSH identity discovery. The original error path produced git_remote_failed; the fixed path produced repository_not_found; an accessible control produced git_probe_succeeded. Live tests accept URLs via environment variables and contain no private host literals.
+- No release, commit, or dependency update was performed. TanSpec validation used a temporary modfile pointing at this local checkout.
+### SSH diagnostic lifecycle refinement
+
+- Close now interrupts the connection before acquiring the operation mutex, avoiding a deadlock with an in-flight reference read. Startup failures use the same resource cleanup path; cleanup joins both the command-wait and stderr workers and remains repeatable.
+- Replaced the initial prefix capture and passive remote-exit wait: stderr retains the latest 8 KiB, and protocol failure terminates the unusable connection before worker joins. This avoids waiting for a remote exit status that may never arrive. No arbitrary diagnostic grace timer was added. Only already-received server diagnostics can be recovered; a server that sends no useful diagnostic retains the generic classification.
+- Extended deterministic SSH fixtures cover large stderr with a trailing repository error, EOF without remote exit status, rejected exec requests, concurrent Close during a read, timeout, and cancellation. Existing SSH/clone/credential tests pass; live missing and accessible repository controls and TanSpec probe mapping also pass using a temporary modfile. Full suite and race tests were not run.
+- Changes remain local and unpublished; the formal TanSpec dependency is unchanged.
+### Full and race acceptance (2026-12-15)
+
+- GitOps go test ./... -count=1 and go test -race ./... -count=1 both pass on the final local revision.
+- The first race run exposed a deadline-classification timing gap, not a reported memory race: socket timeout could precede publication of ctx.Err(), causing git_remote_failed. The transport now records its effective connection deadline and checks deadline expiry on decoder failure after honoring explicit context errors. The SSH transport race regression passed 10 repetitions after this correction, followed by passing full normal/race runs.
+- TanSpec full backend tests using the temporary local dependency passed. Its initial full race run failed in internal/server; an isolated filtered server race rerun produced no matching failure or race lines. That initial failure is not resolved or attributed here. Frontend full tests reported 436 passes and 5 failures in the batch-probe/modal tests; these are outside the SSH transport fix and are not claimed as passing.
+- No release or formal dependency update was performed.
+### v0.0.14 release
+
+- Publish the verified SSH repository diagnostic and session lifecycle fixes as v0.0.14 after user authorization. Full normal and race tests passed on the final source revision. TanSpec adoption is a separate step; its formal dependency is not modified by this release.

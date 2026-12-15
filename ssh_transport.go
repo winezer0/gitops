@@ -58,15 +58,22 @@ func (auth *goGitSSHAuth) Name() string   { return "gitops-public-keys" }
 func (auth *goGitSSHAuth) String() string { return "gitops SSH public key authentication" }
 
 type goGitSSHSession struct {
-	mu       sync.Mutex
-	endpoint *transport.Endpoint
-	auth     *goGitSSHAuth
-	conn     net.Conn
-	client   *ssh.Client
-	session  *ssh.Session
-	stdin    io.WriteCloser
-	stdout   *bufio.Reader
-	refs     *packp.AdvRefs
+	mu           sync.Mutex
+	endpoint     *transport.Endpoint
+	auth         *goGitSSHAuth
+	conn         net.Conn
+	client       *ssh.Client
+	session      *ssh.Session
+	stdin        io.WriteCloser
+	stdout       *bufio.Reader
+	refs         *packp.AdvRefs
+	stderr       sshDiagnosticBuffer
+	stderrDone   chan struct{}
+	connectionMu sync.Mutex
+	closed       bool
+	waitDone     chan struct{}
+	waitError    error
+	deadline     time.Time
 }
 
 func (session *goGitSSHSession) AdvertisedReferences() (*packp.AdvRefs, error) {
@@ -87,7 +94,7 @@ func (session *goGitSSHSession) AdvertisedReferencesContext(ctx context.Context)
 	defer stopCancel()
 	refs := packp.NewAdvRefs()
 	if err := refs.Decode(session.stdout); err != nil {
-		return nil, fmt.Errorf("read SSH advertised references: %w", err)
+		return nil, session.referenceError(ctx, err)
 	}
 	session.refs = refs
 	return refs, nil
@@ -127,7 +134,12 @@ func (session *goGitSSHSession) UploadPack(ctx context.Context, request *packp.U
 	return response, nil
 }
 
-func (session *goGitSSHSession) start(ctx context.Context) error {
+func (session *goGitSSHSession) start(ctx context.Context) (resultError error) {
+	defer func() {
+		if resultError != nil {
+			session.closeResources()
+		}
+	}()
 	if session.client != nil {
 		return nil
 	}
@@ -144,11 +156,19 @@ func (session *goGitSSHSession) start(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	session.connectionMu.Lock()
+	if session.closed {
+		session.connectionMu.Unlock()
+		_ = connection.Close()
+		return io.ErrClosedPipe
+	}
 	session.conn = connection
+	session.connectionMu.Unlock()
 	deadline := time.Now().Add(session.auth.timeout)
 	if ctxDeadline, ok := ctx.Deadline(); ok && ctxDeadline.Before(deadline) {
 		deadline = ctxDeadline
 	}
+	session.deadline = deadline
 	_ = connection.SetDeadline(deadline)
 	stopCancel := context.AfterFunc(ctx, func() { _ = connection.Close() })
 	clientConn, channels, requests, err := ssh.NewClientConn(connection, address, session.auth.clientConfig)
@@ -176,17 +196,38 @@ func (session *goGitSSHSession) start(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	go func() { _, _ = io.Copy(io.Discard, stderr) }()
+	session.stderrDone = make(chan struct{})
+	go func() { defer close(session.stderrDone); _, _ = io.Copy(&session.stderr, stderr) }()
 	if err := sshSession.Start("git-upload-pack " + quoteRemotePath(session.endpoint.Path)); err != nil {
 		return err
 	}
+	session.waitDone = make(chan struct{})
+	go func() { defer close(session.waitDone); session.waitError = sshSession.Wait() }()
 	session.stdout = bufio.NewReader(stdout)
 	return nil
 }
 
 func (session *goGitSSHSession) Close() error {
+	// Interrupt reads before taking the operation lock: the reader may hold it.
+	session.closeConnection()
 	session.mu.Lock()
 	defer session.mu.Unlock()
+	session.closeResources()
+	return nil
+}
+
+func (session *goGitSSHSession) closeConnection() {
+	session.connectionMu.Lock()
+	defer session.connectionMu.Unlock()
+	session.closed = true
+	if session.conn != nil {
+		_ = session.conn.Close()
+	}
+}
+
+// closeResources runs under the operation lock, after transport interruption.
+func (session *goGitSSHSession) closeResources() {
+	session.closeConnection()
 	if session.session != nil {
 		_ = session.session.Close()
 		session.session = nil
@@ -195,11 +236,12 @@ func (session *goGitSSHSession) Close() error {
 		_ = session.client.Close()
 		session.client = nil
 	}
-	if session.conn != nil {
-		_ = session.conn.Close()
-		session.conn = nil
+	if session.waitDone != nil {
+		<-session.waitDone
 	}
-	return nil
+	if session.stderrDone != nil {
+		<-session.stderrDone
+	}
 }
 
 func quoteRemotePath(value string) string {
