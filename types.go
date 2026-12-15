@@ -76,6 +76,9 @@ type Credential struct {
 	Passphrase        string
 	Provider          string
 	APIURL            string
+	// HTTPTransport selects the default HTTP(S) scheme for shorthand URLs, provider APIs and SSH fallback.
+	// Empty preserves the historical HTTPS default.
+	HTTPTransport string
 }
 
 const (
@@ -273,6 +276,7 @@ const (
 type CredentialTestResult struct {
 	CredentialStatus CredentialStatus
 	ProfileAccess    ProfileAccessStatus
+	APIURL           string
 	CheckedAt        time.Time
 	Diagnostic       Diagnostic
 }

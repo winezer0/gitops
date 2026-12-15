@@ -48,6 +48,7 @@ func TestParseURL(t *testing.T) {
 	}{
 		{name: "HTTPS", input: "https://Git.Example.com/team/repo.git", host: "git.example.com", transport: "https"},
 		{name: "HTTP", input: "http://Git.Example.com/team/repo.git", host: "git.example.com", transport: "http"},
+		{name: "shorthand defaults to HTTPS", input: "Git.Example.com/team/repo.git", host: "git.example.com", transport: "https"},
 		{name: "HTTP embedded password", input: "http://user:secret@git.example.com/repo.git", wantErr: true},
 		{name: "SSH URL", input: "ssh://git@git.example.com:2222/team/repo.git", host: "git.example.com:2222", transport: "ssh"},
 		{name: "scp SSH", input: "git@git.example.com:team/repo.git", host: "git.example.com", transport: "ssh"},
@@ -67,6 +68,30 @@ func TestParseURL(t *testing.T) {
 				t.Fatalf("ParseURL() = %#v", got)
 			}
 		})
+	}
+}
+
+func TestClientPreparesShorthandUsingCredentialHTTPTransport(t *testing.T) {
+	client, err := NewClient(Config{CredentialForRepository: func(Repository) (Credential, error) {
+		return Credential{Token: "token", HTTPTransport: TransportHTTP}, nil
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	repository, _, err := client.prepare(context.Background(), "git.example.test/team/repo.git")
+	if err != nil || repository.URL != "http://git.example.test/team/repo.git" {
+		t.Fatalf("repository = %#v, %v", repository, err)
+	}
+	explicit, _, err := client.prepare(context.Background(), "https://git.example.test/team/repo.git")
+	if err != nil || explicit.Transport != TransportHTTPS {
+		t.Fatalf("explicit repository = %#v, %v", explicit, err)
+	}
+	invalid, err := NewClient(Config{CredentialForRepository: func(Repository) (Credential, error) { return Credential{HTTPTransport: "ftp"}, nil }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := invalid.prepare(context.Background(), "git.example.test/team/repo.git"); !errors.Is(err, ErrUnsupportedTransport) {
+		t.Fatalf("invalid preference error = %v", err)
 	}
 }
 

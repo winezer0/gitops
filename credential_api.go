@@ -77,6 +77,12 @@ func (client *Client) testHostCredential(ctx context.Context, request Credential
 		return finish(CredentialStatusUnknown, ProfileAccessNotChecked, "git_host_credential_not_configured", "credential_lookup", "No host-specific Git credential is configured.", "Save a credential for this exact Git host before testing it.", false, ErrCredentialNotConfigured)
 	}
 	credential := *request.Credential
+	transport = preferredHTTPTransport(credential)
+	if endpoint, _, _, endpointErr := credentialAPIEndpoint(host, hostName, credential); endpointErr == nil {
+		if parsed, parseErr := url.Parse(endpoint); parseErr == nil {
+			transport = parsed.Scheme
+		}
+	}
 	if len(credential.SSHPrivateKey) > 0 || credential.SSHPrivateKeyPath != "" {
 		transport = "ssh"
 		if credential.Token != "" || credential.Password != "" {
@@ -87,7 +93,11 @@ func (client *Client) testHostCredential(ctx context.Context, request Credential
 	if credential.Token == "" && credential.Password == "" {
 		return finish(CredentialStatusUnknown, ProfileAccessNotChecked, "git_host_credential_empty", "credential_lookup", "The saved Git credential has no usable secret.", "Update the host credential and save it before running the test.", false, nil)
 	}
-	return client.testHTTPCredential(ctx, request, host, hostName, credential, timeout, finish)
+	result, err = client.testHTTPCredential(ctx, request, host, hostName, credential, timeout, finish)
+	if endpoint, _, _, endpointErr := credentialAPIEndpoint(host, hostName, credential); endpointErr == nil {
+		result.APIURL = endpoint
+	}
+	return result, err
 }
 
 func (client *Client) testHTTPCredential(ctx context.Context, request CredentialTestRequest, host, hostName string, credential Credential, timeout time.Duration, finish credentialTestFinisher) (CredentialTestResult, error) {
@@ -188,6 +198,9 @@ func (client *Client) testHTTPCredential(ctx context.Context, request Credential
 }
 
 func credentialAPIEndpoint(host, hostName string, credential Credential) (string, string, string, error) {
+	if err := validateHTTPTransport(credential); err != nil {
+		return "", "", "", err
+	}
 	endpoint := strings.TrimSpace(credential.APIURL)
 	if endpoint == "" {
 		switch credential.Provider {
@@ -195,12 +208,12 @@ func credentialAPIEndpoint(host, hostName string, credential Credential) (string
 			if hostName == "github.com" {
 				endpoint = "https://api.github.com/user"
 			} else {
-				endpoint = "https://" + host + "/api/v3/user"
+				endpoint = preferredHTTPTransport(credential) + "://" + host + "/api/v3/user"
 			}
 		case ProviderGitLab:
-			endpoint = "https://" + host + "/api/v4/user"
+			endpoint = preferredHTTPTransport(credential) + "://" + host + "/api/v4/user"
 		case ProviderGitea:
-			endpoint = "https://" + host + "/api/v1/user"
+			endpoint = preferredHTTPTransport(credential) + "://" + host + "/api/v1/user"
 		case ProviderCustom:
 			return "", "", "", errors.New("custom API provider requires an endpoint")
 		default:

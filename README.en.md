@@ -6,6 +6,10 @@ GitOps is a Go package for controlled probing, cloning, and validation of HTTP, 
 
 ## Features
 
+For a repository address without a scheme, `ParseURL` assumes HTTPS. `Client.Probe` and `Client.Clone` use `Credential.HTTPTransport` (`http` or `https`) for that address; an explicit URL scheme always wins. The same preference selects the default provider API scheme and an eligible SSH-to-HTTP(S) fallback. An explicit `Credential.APIURL` keeps its own scheme. Empty `HTTPTransport` retains the HTTPS default.
+
+When HTTP(S) reference lookup fails for a path without `.git`, GitOps checks the `.git` candidate once. A successful probe returns the effective URL in `ProbeResult.Repository.URL`; clone uses that candidate as its remote. Authentication, host validation, and timeout failures do not trigger this retry.
+
 GitOps provides the following operations:
 
 - `ParseURL`: parses and validates repository URLs.
@@ -16,7 +20,7 @@ GitOps provides the following operations:
 - `Client.Probe`: checks whether credentials can read a specified repository.
 - `Client.TestHostCredential`: supports GitHub, GitLab, Gitea, and configured custom HTTPS user APIs; verifies SSH keys with a host-key-verified handshake.
 
-`Probe` checks whether credentials can access a specified repository. `TestHostCredential` does not require a repository path: token credentials are checked through the selected provider's user API (HTTPS by default; an explicit `APIURL` may use HTTP), while SSH credentials are checked with a Go SSH handshake that enforces strict host-key verification. Results expose separate `CredentialStatus` and `ProfileAccess` fields. Failed host checks return the result together with `*CredentialTestError`; inspect `Diagnostic.Code` for the specific reason. A successful provider API check does not prove access to a particular private repository. Use `Probe` to check repository access.
+`Probe` checks whether credentials can access a specified repository. `TestHostCredential` does not require a repository path: token credentials are checked through the selected provider's user API (HTTPS by default; `HTTPTransport` or an explicit `APIURL` may select HTTP), while SSH credentials are checked with a Go SSH handshake that enforces strict host-key verification. Results expose separate `CredentialStatus` and `ProfileAccess` fields. Failed host checks return the result together with `*CredentialTestError`; inspect `Diagnostic.Code` for the specific reason. A successful provider API check does not prove access to a particular private repository. Use `Probe` to check repository access.
 
 Callers should inspect both the result and the error. For example, a profile API scope denial can have `CredentialStatus` set to `accepted` while `ProfileAccess` is `insufficient_scope`:
 

@@ -17,6 +17,9 @@ func ParseURL(raw string) (Repository, error) {
 	if strings.Contains(raw, "://") {
 		return parseURL(raw)
 	}
+	if isShorthandHTTPURL(raw) {
+		return parseURL(TransportHTTPS + "://" + raw)
+	}
 	return parseSCPURL(raw)
 }
 
@@ -90,4 +93,27 @@ func parseSCPURL(raw string) (Repository, error) {
 
 func normalizeHost(host string) string {
 	return strings.ToLower(strings.TrimSuffix(strings.TrimSpace(host), "."))
+}
+
+func isShorthandHTTPURL(raw string) bool {
+	raw = strings.TrimSpace(raw)
+	if strings.Contains(raw, "://") || !strings.Contains(raw, "/") || strings.ContainsAny(raw, "@?#") {
+		return false
+	}
+	host, _, _ := strings.Cut(raw, "/")
+	return host != "." && host != ".." && (strings.Contains(host, ".") || strings.Contains(host, ":") || host == "localhost")
+}
+
+func preferredHTTPTransport(credential Credential) string {
+	if credential.HTTPTransport == TransportHTTP {
+		return TransportHTTP
+	}
+	return TransportHTTPS
+}
+
+func validateHTTPTransport(credential Credential) error {
+	if credential.HTTPTransport != "" && credential.HTTPTransport != TransportHTTP && credential.HTTPTransport != TransportHTTPS {
+		return fmt.Errorf("%w: HTTP transport must be http or https", ErrUnsupportedTransport)
+	}
+	return nil
 }

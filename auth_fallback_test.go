@@ -146,6 +146,23 @@ func TestShouldFallbackHTTPSRequiresConfiguredHTTPSCredential(t *testing.T) {
 	}
 }
 
+func TestSSHFallbackUsesConfiguredHTTPTransport(t *testing.T) {
+	client, err := NewClient(Config{CredentialForRepository: func(Repository) (Credential, error) {
+		return Credential{Token: "token", HTTPTransport: TransportHTTP}, nil
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	repository, err := ParseURL("ssh://git@git.example.test/group/repo.git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fallback, _, err := client.prepareHTTPSFallback(context.Background(), repository)
+	if err != nil || fallback.URL != "http://git.example.test/group/repo.git" {
+		t.Fatalf("fallback = %#v, %v", fallback, err)
+	}
+}
+
 func TestFallbackFailureDiagnosticDoesNotExposeOriginalError(t *testing.T) {
 	const secret = "fallback-secret-value"
 	err := fallbackFailure(fmt.Errorf("HTTPS token %s was rejected", secret), ErrSSHHostKeyTrustNotConfigured, Repository{Host: "git.example.test", Transport: "https"}, "main", time.Minute, time.Second)

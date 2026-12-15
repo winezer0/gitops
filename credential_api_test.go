@@ -43,6 +43,26 @@ func TestCredentialAPIEndpointsForCommonProviders(t *testing.T) {
 	}
 }
 
+func TestGitLabCredentialUsesConfiguredHTTPAPI(t *testing.T) {
+	disableHTTPProxyEnvironment(t)
+	var requested atomic.Bool
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		requested.Store(request.URL.Path == "/api/v4/user" && request.Header.Get("PRIVATE-TOKEN") == "token")
+		writer.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+	host := strings.TrimPrefix(server.URL, "http://")
+	client, err := NewClient(Config{AllowedHosts: []string{host}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	credential := Credential{Provider: ProviderGitLab, Token: "token", HTTPTransport: TransportHTTP}
+	result, err := client.TestHostCredential(context.Background(), CredentialTestRequest{Host: host, Credential: &credential})
+	if err != nil || !requested.Load() || result.Diagnostic.Transport != TransportHTTP || result.APIURL != server.URL+"/api/v4/user" {
+		t.Fatalf("HTTP GitLab result = %#v, requested=%t, err=%v", result, requested.Load(), err)
+	}
+}
+
 func TestHostCredentialUsesExplicitHTTPAPI(t *testing.T) {
 	const token = "http-api-test-token"
 	var received atomic.Bool

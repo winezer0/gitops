@@ -13,8 +13,7 @@ import (
 )
 
 const (
-	sshFallbackTransport   = "https->ssh"
-	httpsFallbackTransport = "ssh->https"
+	sshFallbackTransport = "https->ssh"
 )
 
 func (client *Client) shouldFallbackSSH(repository Repository, credential Credential, err error) bool {
@@ -55,7 +54,7 @@ func (client *Client) shouldFallbackHTTPS(repository Repository, credential Cred
 }
 
 func (client *Client) prepareHTTPSFallback(ctx context.Context, repository Repository, explicit ...*Credential) (Repository, Credential, error) {
-	httpsURL, err := httpsFallbackURL(repository)
+	httpsURL, err := httpsFallbackURL(repository, client.configuredFallbackTransport(repository, explicit...))
 	if err != nil {
 		return Repository{}, Credential{}, err
 	}
@@ -67,6 +66,18 @@ func (client *Client) prepareHTTPSFallback(ctx context.Context, repository Repos
 		return client.prepare(ctx, httpsURL, &credential)
 	}
 	return client.prepare(ctx, httpsURL)
+}
+
+func (client *Client) configuredFallbackTransport(repository Repository, explicit ...*Credential) string {
+	if len(explicit) > 0 && explicit[0] != nil {
+		return preferredHTTPTransport(*explicit[0])
+	}
+	if client.config.CredentialForRepository != nil {
+		if credential, err := client.config.CredentialForRepository(repository); err == nil {
+			return preferredHTTPTransport(credential)
+		}
+	}
+	return TransportHTTPS
 }
 
 func httpsCredentialOnly(credential Credential) (Credential, error) {
@@ -82,7 +93,7 @@ func httpsCredentialOnly(credential Credential) (Credential, error) {
 	}, nil
 }
 
-func httpsFallbackURL(repository Repository) (string, error) {
+func httpsFallbackURL(repository Repository, scheme ...string) (string, error) {
 	if repository.Transport != "ssh" || repository.Host == "" || repository.Path == "" {
 		return "", ErrInvalidURL
 	}
@@ -91,7 +102,11 @@ func httpsFallbackURL(repository Repository) (string, error) {
 		return "", ErrInvalidURL
 	}
 	host := parsed.Hostname()
-	return (&url.URL{Scheme: "https", Host: host, Path: parsed.Path}).String(), nil
+	transport := TransportHTTPS
+	if len(scheme) > 0 && scheme[0] == TransportHTTP {
+		transport = TransportHTTP
+	}
+	return (&url.URL{Scheme: transport, Host: host, Path: parsed.Path}).String(), nil
 }
 
 func sshCredentialOnly(credential Credential) (Credential, error) {
@@ -154,25 +169,25 @@ func fallbackSuccessDiagnostic(repository Repository, ref string, timeout, durat
 	}
 }
 
-func httpsFallbackSuccessDiagnostic(repository Repository, ref string, timeout, duration time.Duration) Diagnostic {
+func httpsFallbackSuccessDiagnostic(repository Repository, ref string, timeout, duration time.Duration, transport string) Diagnostic {
 	return Diagnostic{
-		Code: "git_transport_fallback_succeeded", Phase: "https_fallback",
-		Message:        "SSH authentication was rejected; repository access succeeded over HTTPS.",
-		Recommendation: "HTTPS credentials were used for the fallback.",
+		Code: "git_transport_fallback_succeeded", Phase: transport + "_fallback",
+		Message:        "SSH authentication was rejected; repository access succeeded over " + strings.ToUpper(transport) + ".",
+		Recommendation: strings.ToUpper(transport) + " credentials were used for the fallback.",
 		Host:           limitedDiagnosticText(repository.Host, 255),
 		Ref:            limitedDiagnosticText(ref, 256),
-		Transport:      httpsFallbackTransport,
+		Transport:      "ssh->" + transport,
 		Duration:       duration,
 		Timeout:        timeout,
 	}
 }
 
-func httpsFallbackFailure(firstErr, fallbackErr error, repository Repository, ref string, timeout, duration time.Duration) error {
-	diagnostic := diagnosticForError(fallbackErr, "https_fallback", repository, ref, timeout, duration)
+func httpsFallbackFailure(firstErr, fallbackErr error, repository Repository, ref string, timeout, duration time.Duration, transport string) error {
+	diagnostic := diagnosticForError(fallbackErr, transport+"_fallback", repository, ref, timeout, duration)
 	diagnostic.Code = "git_transport_fallback_failed"
-	diagnostic.Transport = httpsFallbackTransport
-	diagnostic.Message = "SSH authentication was rejected; the HTTPS fallback also failed. " + diagnostic.Message
-	diagnostic.Recommendation = "Check HTTPS credentials for this Git host, or configure a valid SSH key."
+	diagnostic.Transport = "ssh->" + transport
+	diagnostic.Message = "SSH authentication was rejected; the " + strings.ToUpper(transport) + " fallback also failed. " + diagnostic.Message
+	diagnostic.Recommendation = "Check " + strings.ToUpper(transport) + " credentials for this Git host, or configure a valid SSH key."
 	return &OperationError{Kind: errorKind(fallbackErr), Retryable: diagnostic.Retryable, Cause: errors.Join(firstErr, fallbackErr), Diagnostic: &diagnostic}
 }
 
