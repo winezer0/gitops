@@ -65,7 +65,7 @@ fmt.Printf("resolved commit: %s\n", result.ResolvedCommit)
 
 ## Credentials and security
 
-Credentials are resolved in this order: the request's explicit credential, `CredentialForRepository` using the normalized transport/host/port/path, then the legacy host-only `CredentialFor` callback when the repository callback reports `ErrCredentialNotConfigured`. Repository callbacks should return credentials only for the requested repository scope. HTTPS credentials use a username and token/password. SSH credentials can use private-key bytes or a private-key path, with an optional passphrase.
+Credentials are resolved in this order: the request's explicit credential, then `CredentialForRepository` using the normalized transport, host, port, and path. Host credential tests receive an explicit `CredentialTestRequest.Credential`. Repository callbacks should return credentials only for the requested repository scope. HTTPS credentials use a username and token/password. SSH credentials can use private-key bytes or a private-key path, with an optional passphrase.
 
 The Go engine verifies HTTPS certificates by default and requires an explicit SSH host-key trust source, such as configured `known_hosts` files or an application callback. Local SSH config and key discovery are opt-in through `DiscoverSSHKeys`. Do not put keys or tokens in repository URLs.
 
@@ -75,7 +75,7 @@ To automatically support HTTPS URLs with locally configured SSH keys, enable `Fa
 
 A hostname-only entry in `AllowedHosts` permits custom ports on that host. An entry that includes a port restricts access to that port. Server applications should configure both `AllowedHosts` and `ValidateHost` to apply DNS and SSRF policies before repository, provider API, and submodule requests.
 
-System credential helpers are not supported. `Config.UseCredentialHelpers` remains for source compatibility and causes `NewClient` to return `ErrCredentialHelpersUnsupported` when enabled. Integrations should load credentials through a request or credential callback.
+System credential helpers are not supported. Integrations should load credentials through a request or `CredentialForRepository`.
 
 ## Clone behavior
 

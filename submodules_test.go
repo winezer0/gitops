@@ -140,8 +140,8 @@ func TestRecursiveSubmoduleClonePinsCommitsAndPropagatesDepth(t *testing.T) {
 			validatedHosts = append(validatedHosts, host)
 			return nil
 		},
-		CredentialFor: func(host string) (Credential, error) {
-			credentialHosts = append(credentialHosts, host)
+		CredentialForRepository: func(repository Repository) (Credential, error) {
+			credentialHosts = append(credentialHosts, repository.Host)
 			return Credential{Username: "git", Token: "credential"}, nil
 		},
 	})

@@ -65,8 +65,6 @@ func classifyError(err error) (ErrorKind, bool) {
 		return ErrorHostDenied, false
 	case errors.Is(err, ErrCredentialNotConfigured):
 		return ErrorCredentialMissing, false
-	case errors.Is(err, ErrCredentialHelpersUnsupported):
-		return ErrorUnsupported, false
 	case errors.Is(err, ErrSSHHostKeyTrustNotConfigured):
 		return ErrorCredentialMissing, false
 	case errors.Is(err, ErrSSHKeyPassphraseMissing):

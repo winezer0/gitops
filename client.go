@@ -15,9 +15,6 @@ import (
 
 // NewClient validates configuration and creates a Git operation client.
 func NewClient(config Config) (*Client, error) {
-	if config.UseCredentialHelpers {
-		return nil, ErrCredentialHelpersUnsupported
-	}
 	if config.Timeout < 0 {
 		return nil, fmt.Errorf("timeout must not be negative")
 	}
@@ -261,12 +258,6 @@ func (client *Client) Clone(ctx context.Context, request CloneRequest) (cloneRes
 	return result, operationError(err)
 }
 
-// TestCredential verifies that a credential can read the supplied repository.
-func (client *Client) TestCredential(ctx context.Context, request ProbeRequest, credential Credential) (ProbeResult, error) {
-	request.Credential = &credential
-	return client.Probe(ctx, request)
-}
-
 // TestHostCredential verifies a host credential through its provider API or strict SSH handshake.
 // Failed checks return the diagnostic result together with a *CredentialTestError.
 func (client *Client) TestHostCredential(ctx context.Context, request CredentialTestRequest) (CredentialTestResult, error) {
@@ -398,7 +389,6 @@ func (client *Client) prepare(ctx context.Context, raw string, explicit ...*Cred
 	}
 	var credential Credential
 	explicitProvided := len(explicit) > 0 && explicit[0] != nil
-	fallbackToLegacy := !explicitProvided && client.config.CredentialForRepository == nil
 	if explicitProvided {
 		credential = *explicit[0]
 		if !credentialHasSecret(credential) {
@@ -406,14 +396,6 @@ func (client *Client) prepare(ctx context.Context, raw string, explicit ...*Cred
 		}
 	} else if client.config.CredentialForRepository != nil {
 		credential, err = client.config.CredentialForRepository(repository)
-		if errors.Is(err, ErrCredentialNotConfigured) {
-			fallbackToLegacy = true
-			credential = Credential{}
-			err = nil
-		}
-	}
-	if fallbackToLegacy && err == nil && client.config.CredentialFor != nil {
-		credential, err = client.config.CredentialFor(repository.Host)
 		if errors.Is(err, ErrCredentialNotConfigured) {
 			credential = Credential{}
 			err = nil

@@ -89,7 +89,7 @@ func TestUnknownSSHHostKeyIsRejectedBeforeAuthentication(t *testing.T) {
 	client, err := NewClient(Config{
 		AllowedHosts:       []string{listener.Addr().String()},
 		SSHKnownHostsFiles: []string{filepath.Join(sshDirectory, "known_hosts")},
-		CredentialFor: func(string) (Credential, error) {
+		CredentialForRepository: func(Repository) (Credential, error) {
 			return Credential{SSHPrivateKey: pem.EncodeToMemory(userKey)}, nil
 		},
 		Timeout: 10 * time.Second,

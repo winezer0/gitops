@@ -65,7 +65,7 @@ fmt.Printf("resolved commit: %s\n", result.ResolvedCommit)
 
 ## 凭证和安全
 
-凭证按以下顺序解析：请求显式凭证、基于规范化传输协议/主机/端口/路径的 `CredentialForRepository`，最后才在仓库回调返回 `ErrCredentialNotConfigured` 时调用旧的主机级 `CredentialFor`。仓库回调应只返回对应仓库范围的凭证。HTTPS 凭证使用用户名和 Token/密码；SSH 凭证可使用私钥字节或私钥文件路径，并可提供解密口令。
+凭证按以下顺序解析：请求显式凭证、基于规范化传输协议/主机/端口/路径的 `CredentialForRepository`。主机凭证测试通过 `CredentialTestRequest.Credential` 显式传入凭证。仓库回调应只返回对应仓库范围的凭证。HTTPS 凭证使用用户名和 Token/密码；SSH 凭证可使用私钥字节或私钥文件路径，并可提供解密口令。
 
 Go 引擎默认验证 HTTPS 证书，并要求显式配置 SSH 主机密钥信任来源，例如 `known_hosts` 文件或应用回调。本机 SSH 配置和密钥发现通过 `DiscoverSSHKeys` 显式启用。不要将密钥或令牌放进仓库 URL。
 
@@ -75,7 +75,7 @@ Go 引擎默认验证 HTTPS 证书，并要求显式配置 SSH 主机密钥信�
 
 `AllowedHosts` 中只写主机名时，允许该主机使用自定义端口；写入主机名和端口时，只允许该端口。服务端应用应同时配置 `AllowedHosts` 和 `ValidateHost`，以便在访问仓库、服务商 API 和子模块前应用 DNS 与 SSRF 安全策略。
 
-不支持系统凭证助手。保留 `Config.UseCredentialHelpers` 仅用于源码兼容；启用时 `NewClient` 会返回 `ErrCredentialHelpersUnsupported`。集成方应通过请求或凭证回调加载凭证。
+不支持系统凭证助手。集成方应通过请求或 `CredentialForRepository` 加载凭证。
 
 ## 克隆行为
 

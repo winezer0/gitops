@@ -214,11 +214,7 @@ func (config Config) sshHostKeyCallback(onFirstTrust func(string, ssh.PublicKey)
 		case len(config.SSHKnownHostsFiles) > 0:
 			callback, err = gitSSH.NewKnownHostsCallback(config.SSHKnownHostsFiles...)
 		case config.UseUserSSHKnownHosts:
-			if config.SSHTrustOnFirstUseFile == "" {
-				callback, err = gitSSH.NewKnownHostsCallback()
-			} else {
-				callback, err = availableUserSSHKnownHostsCallback()
-			}
+			callback, err = userSSHKnownHostsCallback(config.SSHTrustOnFirstUseFile != "")
 		case config.SSHTrustOnFirstUseFile == "":
 			return nil, ErrSSHHostKeyTrustNotConfigured
 		}
@@ -244,8 +240,8 @@ func (config Config) sshHostKeyCallback(onFirstTrust func(string, ssh.PublicKey)
 	}, nil
 }
 
-// availableUserSSHKnownHostsCallback loads existing user trust files when present.
-func availableUserSSHKnownHostsCallback() (ssh.HostKeyCallback, error) {
+// userSSHKnownHostsCallback loads the user and system trust files with one missing-file policy.
+func userSSHKnownHostsCallback(allowMissing bool) (ssh.HostKeyCallback, error) {
 	files := filepath.SplitList(os.Getenv("SSH_KNOWN_HOSTS"))
 	if len(files) == 0 {
 		home, err := os.UserHomeDir()
@@ -263,7 +259,10 @@ func availableUserSSHKnownHostsCallback() (ssh.HostKeyCallback, error) {
 		}
 	}
 	if len(available) == 0 {
-		return nil, nil
+		if allowMissing {
+			return nil, nil
+		}
+		return nil, ErrSSHHostKeyTrustNotConfigured
 	}
 	return gitSSH.NewKnownHostsCallback(available...)
 }

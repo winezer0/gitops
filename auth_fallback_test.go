@@ -59,8 +59,8 @@ func TestAuthenticationFailureWithConfiguredTokenIsNotRetried(t *testing.T) {
 		FallbackSSHOnHTTPSAuthFailure: true,
 		Timeout:                       10 * time.Second,
 		CABundle:                      certificatePEM,
-		CredentialFor: func(host string) (Credential, error) {
-			if host != repository.Host {
+		CredentialForRepository: func(requested Repository) (Credential, error) {
+			if requested.Host != repository.Host {
 				return Credential{}, ErrHostNotAllowed
 			}
 			return Credential{Username: username, Token: token}, nil
@@ -310,7 +310,7 @@ func TestHTTPSFallbackUsesExplicitRequestCredential(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	client, err := NewClient(Config{CredentialFor: func(string) (Credential, error) {
+	client, err := NewClient(Config{CredentialForRepository: func(Repository) (Credential, error) {
 		return Credential{Token: "configured-token"}, nil
 	}})
 	if err != nil {
@@ -331,7 +331,7 @@ func TestSSHFallbackUsesExplicitRequestCredential(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	client, err := NewClient(Config{CredentialFor: func(string) (Credential, error) {
+	client, err := NewClient(Config{CredentialForRepository: func(Repository) (Credential, error) {
 		return Credential{}, ErrCredentialNotConfigured
 	}})
 	if err != nil {

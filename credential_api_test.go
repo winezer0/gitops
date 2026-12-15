@@ -52,19 +52,12 @@ func TestTestHostCredentialAuthenticatesWithoutLeakingSecrets(t *testing.T) {
 	defer server.Close()
 	host := strings.TrimPrefix(server.URL, "https://")
 	var events []OperationEvent
-	client, err := NewClient(Config{
-		AllowedHosts: []string{strings.ToUpper(host)},
-		CredentialFor: func(got string) (Credential, error) {
-			if got != host {
-				return Credential{}, ErrHostNotAllowed
-			}
-			return Credential{Provider: ProviderCustom, Token: token, APIURL: server.URL + "/user"}, nil
-		},
-	})
+	client, err := NewClient(Config{AllowedHosts: []string{strings.ToUpper(host)}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	result, err := client.TestHostCredential(context.Background(), CredentialTestRequest{Host: host, Timeout: 5 * time.Second, OnEvent: func(event OperationEvent) { events = append(events, event) }})
+	credential := Credential{Provider: ProviderCustom, Token: token, APIURL: server.URL + "/user"}
+	result, err := client.TestHostCredential(context.Background(), CredentialTestRequest{Host: host, Credential: &credential, Timeout: 5 * time.Second, OnEvent: func(event OperationEvent) { events = append(events, event) }})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -126,32 +119,24 @@ func TestTestHostCredentialClassifiesScopeAndRedirectFailures(t *testing.T) {
 	}))
 	defer server.Close()
 	host := strings.TrimPrefix(server.URL, "https://")
-	client, err := NewClient(Config{
-		AllowedHosts: []string{host},
-		CredentialFor: func(string) (Credential, error) {
-			return Credential{Provider: ProviderCustom, Token: "api-secret", APIURL: server.URL + "/scope"}, nil
-		},
-	})
+	client, err := NewClient(Config{AllowedHosts: []string{host}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	scope, err := client.TestHostCredential(context.Background(), CredentialTestRequest{Host: host})
+	scopeCredential := Credential{Provider: ProviderCustom, Token: "api-secret", APIURL: server.URL + "/scope"}
+	scope, err := client.TestHostCredential(context.Background(), CredentialTestRequest{Host: host, Credential: &scopeCredential})
 	assertCredentialTestFailure(t, err, "git_credential_api_scope_insufficient")
 	if scope.CredentialStatus != CredentialStatusAccepted || scope.ProfileAccess != ProfileAccessInsufficientScope || scope.Diagnostic.Code != "git_credential_api_scope_insufficient" {
 		t.Fatalf("insufficient-scope result = %#v", scope)
 	}
-	client.config.CredentialFor = func(string) (Credential, error) {
-		return Credential{Provider: ProviderCustom, Token: "api-secret", APIURL: server.URL + "/redirect"}, nil
-	}
-	redirect, err := client.TestHostCredential(context.Background(), CredentialTestRequest{Host: host})
+	redirectCredential := Credential{Provider: ProviderCustom, Token: "api-secret", APIURL: server.URL + "/redirect"}
+	redirect, err := client.TestHostCredential(context.Background(), CredentialTestRequest{Host: host, Credential: &redirectCredential})
 	assertCredentialTestFailure(t, err, "git_credential_api_redirect")
 	if redirect.CredentialStatus != CredentialStatusUnknown || redirect.ProfileAccess != ProfileAccessNotChecked || redirected.Load() != 0 {
 		t.Fatalf("redirect result = %#v, target requests = %d", redirect, redirected.Load())
 	}
-	client.config.CredentialFor = func(string) (Credential, error) {
-		return Credential{Provider: ProviderCustom, Token: "api-secret", APIURL: server.URL + "/denied"}, nil
-	}
-	denied, err := client.TestHostCredential(context.Background(), CredentialTestRequest{Host: host})
+	deniedCredential := Credential{Provider: ProviderCustom, Token: "api-secret", APIURL: server.URL + "/denied"}
+	denied, err := client.TestHostCredential(context.Background(), CredentialTestRequest{Host: host, Credential: &deniedCredential})
 	assertCredentialTestFailure(t, err, "git_credential_api_denied")
 	if denied.CredentialStatus != CredentialStatusUnknown || denied.ProfileAccess != ProfileAccessDenied {
 		t.Fatalf("unauthorized user API result = %#v", denied)
@@ -173,10 +158,8 @@ func TestTestHostCredentialRejectsMissingOrUnapprovedCredentialAPIHost(t *testin
 	}
 	target := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
 	defer target.Close()
-	client.config.CredentialFor = func(string) (Credential, error) {
-		return Credential{Provider: ProviderCustom, Token: "secret", APIURL: target.URL + "/user"}, nil
-	}
-	unapproved, err := client.TestHostCredential(context.Background(), CredentialTestRequest{Host: host})
+	unapprovedCredential := Credential{Provider: ProviderCustom, Token: "secret", APIURL: target.URL + "/user"}
+	unapproved, err := client.TestHostCredential(context.Background(), CredentialTestRequest{Host: host, Credential: &unapprovedCredential})
 	assertCredentialTestFailure(t, err, "git_credential_api_host_not_allowed")
 	if unapproved.CredentialStatus != CredentialStatusUnknown || unapproved.ProfileAccess != ProfileAccessNotChecked {
 		t.Fatalf("unapproved API host result = %#v, %v", unapproved, err)
@@ -191,16 +174,12 @@ func TestTestHostCredentialTimeoutIsClassified(t *testing.T) {
 	}))
 	defer server.Close()
 	host := strings.TrimPrefix(server.URL, "https://")
-	client, err := NewClient(Config{
-		AllowedHosts: []string{host},
-		CredentialFor: func(string) (Credential, error) {
-			return Credential{Provider: ProviderCustom, Token: "secret", APIURL: server.URL + "/user"}, nil
-		},
-	})
+	client, err := NewClient(Config{AllowedHosts: []string{host}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	result, err := client.TestHostCredential(context.Background(), CredentialTestRequest{Host: host, Timeout: 20 * time.Millisecond})
+	credential := Credential{Provider: ProviderCustom, Token: "secret", APIURL: server.URL + "/user"}
+	result, err := client.TestHostCredential(context.Background(), CredentialTestRequest{Host: host, Credential: &credential, Timeout: 20 * time.Millisecond})
 	assertCredentialTestFailure(t, err, "git_credential_api_timeout")
 	if result.CredentialStatus != CredentialStatusUnknown || result.ProfileAccess != ProfileAccessNotChecked || !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("timeout result = %#v, %v", result, err)

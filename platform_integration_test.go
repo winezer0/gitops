@@ -45,8 +45,8 @@ func TestConfiguredPlatformCompatibility(t *testing.T) {
 				AllowedHosts:         []string{repository.Host},
 				DiscoverSSHKeys:      repository.Transport == "ssh" && os.Getenv("GITOPS_TEST_SSH_DISCOVERY") == "1",
 				UseUserSSHKnownHosts: repository.Transport == "ssh" && os.Getenv("GITOPS_TEST_SSH_USER_KNOWN_HOSTS") == "1",
-				CredentialFor: func(host string) (Credential, error) {
-					if host != repository.Host {
+				CredentialForRepository: func(requested Repository) (Credential, error) {
+					if requested.Host != repository.Host {
 						return Credential{}, ErrHostNotAllowed
 					}
 					return Credential{Username: username, Token: token, Password: password, SSHPrivateKey: sshKey}, nil
@@ -189,7 +189,9 @@ func verifyPrivateFailurePaths(t *testing.T, client *Client, request ProbeReques
 			wrongCredential.Token = ""
 			wrongCredential.Password = "invalid-gitops-test-password"
 		}
-		_, err := client.TestCredential(context.Background(), request, wrongCredential)
+		wrongRequest := request
+		wrongRequest.Credential = &wrongCredential
+		_, err := client.Probe(context.Background(), wrongRequest)
 		if !expectedAccessDenied(err) {
 			t.Fatalf("wrong-credential result code = %s, want authentication/not-found denial", ErrorCode(err))
 		}
@@ -199,7 +201,10 @@ func verifyPrivateFailurePaths(t *testing.T, client *Client, request ProbeReques
 			}
 		}
 	}
-	_, err := client.TestCredential(context.Background(), request, Credential{})
+	anonymousClient := *client
+	anonymousClient.config.CredentialForRepository = nil
+	request.Credential = nil
+	_, err := anonymousClient.Probe(context.Background(), request)
 	if !expectedAccessDenied(err) {
 		t.Fatalf("anonymous result code = %s, want authentication/not-found denial", ErrorCode(err))
 	}

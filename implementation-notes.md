@@ -2,6 +2,8 @@
 
 ## SSH 首次信任与诊断（2026-12-15）
 
+- API 收口移除仅为兼容保留的 `Config.UseCredentialHelpers`、`Config.CredentialFor`、`ErrCredentialHelpersUnsupported`、`EventProcess` 和 `ProcessSnapshot`；移除只包装 `Probe` 的 `TestCredential`。这些是源码破坏性变更，调用方统一改用 `CredentialForRepository`、请求级 `Credential` 和 `Probe`，不保留适配层。
+- `TestHostCredential` 保留独立入口，因为它验证主机认证与服务商用户 API，不验证仓库可读性；凭证由 `CredentialTestRequest.Credential` 显式提供。
 - `Config.SSHTrustOnFirstUseFile` 是唯一新增的公开配置入口；未设置时维持严格主机密钥校验。设置后仅记录未知主机，持久化失败或已信任密钥变化均拒绝连接。已有用户 `known_hosts` 和显式信任源先于首次信任生效。
 - 首次记录经请求事件通道发出 `git_ssh_host_key_first_trusted`；主机密钥变化、未知密钥及写入失败分别产生稳定诊断码。内部 `authMethod` 与 `sshHostKeyCallback` 直接扩展参数并迁移全部调用方，不保留平行的兼容入口。
 - 同进程并发首次连接由锁序列化，文件在每次握手时重新读取。跨进程共用信任文件时尚无跨进程锁，部署应避免多个写入者共享该文件。

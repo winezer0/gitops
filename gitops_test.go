@@ -118,19 +118,6 @@ func TestGoGitProbeCloneAndRefs(t *testing.T) {
 	}
 }
 
-func TestCredentialHelpersAreRejected(t *testing.T) {
-	_, err := NewClient(Config{UseCredentialHelpers: true})
-	if !errors.Is(err, ErrCredentialHelpersUnsupported) {
-		t.Fatalf("NewClient with credential helpers error = %v, want ErrCredentialHelpersUnsupported", err)
-	}
-}
-
-func TestCredentialHelpersUnsupportedClassification(t *testing.T) {
-	if got := ErrorCode(ErrCredentialHelpersUnsupported); got != string(ErrorUnsupported) {
-		t.Fatalf("credential helper error code = %q, want %q", got, ErrorUnsupported)
-	}
-}
-
 func TestCheckoutAndValidateCheckout(t *testing.T) {
 	remote := createBareFixture(t)
 	repository := Repository{URL: remote, Host: "local.test", Transport: "https"}
@@ -339,7 +326,7 @@ func TestWorkspaceMonitorCancelsAtLimit(t *testing.T) {
 }
 
 func TestClientAcceptsCredentialsForAlternateTransport(t *testing.T) {
-	client, err := NewClient(Config{CredentialFor: func(string) (Credential, error) {
+	client, err := NewClient(Config{CredentialForRepository: func(Repository) (Credential, error) {
 		return Credential{SSHPrivateKey: []byte("private key")}, nil
 	}})
 	if err != nil {

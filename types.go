@@ -10,17 +10,16 @@ import (
 )
 
 var (
-	ErrInvalidURL                   = errors.New("invalid Git repository URL")
-	ErrUnsupportedTransport         = errors.New("unsupported Git transport")
-	ErrHostNotAllowed               = errors.New("Git host is not allowed")
-	ErrProxy                        = errors.New("Git proxy could not be resolved or is invalid")
-	ErrUnsupported                  = errors.New("Git operation is unsupported by the selected engine")
-	ErrGitUnavailable               = errors.New("system Git is unavailable")
-	ErrInvalidReference             = errors.New("invalid Git reference")
-	ErrNoReferences                 = errors.New("Git remote advertised no readable references")
-	ErrCredentialNotConfigured      = errors.New("Git credential is not configured for the host")
-	ErrCredentialHelpersUnsupported = errors.New("system Git credential helpers are unsupported")
-	ErrCloneSizeLimit               = errors.New("cloned repository exceeds configured size limit")
+	ErrInvalidURL              = errors.New("invalid Git repository URL")
+	ErrUnsupportedTransport    = errors.New("unsupported Git transport")
+	ErrHostNotAllowed          = errors.New("Git host is not allowed")
+	ErrProxy                   = errors.New("Git proxy could not be resolved or is invalid")
+	ErrUnsupported             = errors.New("Git operation is unsupported by the selected engine")
+	ErrGitUnavailable          = errors.New("system Git is unavailable")
+	ErrInvalidReference        = errors.New("invalid Git reference")
+	ErrNoReferences            = errors.New("Git remote advertised no readable references")
+	ErrCredentialNotConfigured = errors.New("Git credential is not configured for the host")
+	ErrCloneSizeLimit          = errors.New("cloned repository exceeds configured size limit")
 	// ErrSubmoduleLimit reports that recursive clone exceeded the nesting limit.
 	ErrSubmoduleLimit               = errors.New("Git submodule nesting limit exceeded")
 	ErrDirtyWorktree                = errors.New("Git worktree has uncommitted changes")
@@ -91,16 +90,10 @@ type Config struct {
 	Timeout         time.Duration
 	MaxCloneBytes   int64
 	DestinationRoot string
-	// UseCredentialHelpers is retained for source compatibility. NewClient returns
-	// ErrCredentialHelpersUnsupported when it is enabled.
-	UseCredentialHelpers bool
 	// FallbackSSHOnHTTPSAuthFailure enables switching Git transports after authentication failures when alternate credentials are available.
 	FallbackSSHOnHTTPSAuthFailure bool
-	// CredentialFor resolves credentials by host for compatibility. New code should
-	// use request credentials or CredentialForRepository.
-	CredentialFor func(host string) (Credential, error)
-	ValidateHost  func(context.Context, string) error
-	ProxyFor      func(context.Context) (string, error)
+	ValidateHost                  func(context.Context, string) error
+	ProxyFor                      func(context.Context) (string, error)
 	// CABundle contains additional PEM certificates trusted for HTTPS operations.
 	CABundle []byte
 	// SSHKnownHostsFiles enables strict SSH host-key verification against these files.
@@ -219,12 +212,10 @@ type EventKind string
 
 const (
 	EventProgress   EventKind = "progress"
-	EventProcess    EventKind = "process" // Retained for compatibility; the Go engine does not emit process events.
 	EventDiagnostic EventKind = "diagnostic"
 )
 
-// OperationEvent reports progress and diagnostics. Process fields remain for
-// source compatibility and are not populated by the Go engine.
+// OperationEvent reports progress and diagnostics.
 type OperationEvent struct {
 	Kind            EventKind
 	Operation       string
@@ -235,20 +226,7 @@ type OperationEvent struct {
 	ReceivedObjects int64
 	TotalObjects    int64
 	BytesReceived   int64
-	Process         *ProcessSnapshot
 	Diagnostic      *Diagnostic
-}
-
-// ProcessSnapshot is retained for source compatibility with earlier engines.
-type ProcessSnapshot struct {
-	Name        string
-	State       string
-	StopReason  string
-	ExitCode    int
-	StartedAt   time.Time
-	FinishedAt  *time.Time
-	OutputBytes int64
-	Truncated   bool
 }
 
 // CredentialTestRequest asks GitOps to verify a host credential.

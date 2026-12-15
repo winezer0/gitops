@@ -63,9 +63,9 @@ func TestHTTPSRedirectDoesNotForwardCredentialsToAnotherHost(t *testing.T) {
 		AllowedHosts: []string{repository.Host},
 		CABundle:     certificatePEM,
 		Timeout:      10 * time.Second,
-		CredentialFor: func(host string) (Credential, error) {
+		CredentialForRepository: func(repositoryRequest Repository) (Credential, error) {
 			credentialCalls.Add(1)
-			if host != repository.Host {
+			if repositoryRequest.Host != repository.Host {
 				return Credential{}, ErrHostNotAllowed
 			}
 			return Credential{Username: username, Token: token}, nil
@@ -99,9 +99,9 @@ func TestCredentialRoutingUsesNormalizedAllowedHost(t *testing.T) {
 	var callbackCalls atomic.Int32
 	client, err := NewClient(Config{
 		AllowedHosts: []string{"GIT.EXAMPLE.TEST"},
-		CredentialFor: func(host string) (Credential, error) {
+		CredentialForRepository: func(repository Repository) (Credential, error) {
 			callbackCalls.Add(1)
-			if host != "git.example.test" {
+			if repository.Host != "git.example.test" {
 				return Credential{}, ErrHostNotAllowed
 			}
 			return Credential{Username: "custom-user", Token: "custom-token"}, nil

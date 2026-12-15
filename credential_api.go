@@ -73,21 +73,10 @@ func (client *Client) testHostCredential(ctx context.Context, request Credential
 			return finish(CredentialStatusUnknown, ProfileAccessNotChecked, "git_host_validation_failed", "host_validation", "Git host failed the server address safety check.", "Check the host allowlist, DNS result, and SSRF protection settings.", false, err)
 		}
 	}
-	if request.Credential == nil && client.config.CredentialFor == nil {
+	if request.Credential == nil {
 		return finish(CredentialStatusUnknown, ProfileAccessNotChecked, "git_host_credential_not_configured", "credential_lookup", "No host-specific Git credential is configured.", "Save a credential for this exact Git host before testing it.", false, ErrCredentialNotConfigured)
 	}
-	var credential Credential
-	if request.Credential != nil {
-		credential = *request.Credential
-	} else {
-		credential, err = client.config.CredentialFor(host)
-		if err != nil {
-			if errors.Is(err, ErrCredentialNotConfigured) {
-				return finish(CredentialStatusUnknown, ProfileAccessNotChecked, "git_host_credential_not_configured", "credential_lookup", "No host-specific Git credential is configured.", "Save a credential for this exact Git host before testing it.", false, err)
-			}
-			return finish(CredentialStatusUnknown, ProfileAccessNotChecked, "git_credential_lookup_failed", "credential_lookup", "The saved Git credential could not be loaded.", "Check the configured credential source and retry.", false, err)
-		}
-	}
+	credential := *request.Credential
 	if len(credential.SSHPrivateKey) > 0 || credential.SSHPrivateKeyPath != "" {
 		transport = "ssh"
 		if credential.Token != "" || credential.Password != "" {

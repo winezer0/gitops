@@ -44,15 +44,6 @@ func (client *Client) prepareSSHFallback(ctx context.Context, repository Reposit
 			return sshCredentialOnly(credential)
 		}
 	}
-	if resolve := client.config.CredentialFor; resolve != nil {
-		fallbackClient.config.CredentialFor = func(host string) (Credential, error) {
-			credential, err := resolve(host)
-			if err != nil {
-				return Credential{}, err
-			}
-			return sshCredentialOnly(credential)
-		}
-	}
 	return fallbackClient.prepare(ctx, sshURL)
 }
 

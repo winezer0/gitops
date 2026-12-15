@@ -2,18 +2,16 @@ package gitops
 
 import (
 	"context"
+	"reflect"
 	"testing"
 )
 
-func TestCredentialResolutionUsesExplicitThenRepositoryThenLegacy(t *testing.T) {
+func TestCredentialResolutionUsesExplicitThenRepository(t *testing.T) {
 	var resolved Repository
 	client, err := NewClient(Config{
 		CredentialForRepository: func(repository Repository) (Credential, error) {
 			resolved = repository
 			return Credential{Token: "repository-token"}, nil
-		},
-		CredentialFor: func(string) (Credential, error) {
-			return Credential{Token: "legacy-token"}, nil
 		},
 	})
 	if err != nil {
@@ -49,8 +47,8 @@ func TestCredentialResolutionUsesExplicitThenRepositoryThenLegacy(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if credential.Token != "legacy-token" {
-		t.Fatalf("legacy fallback credential = %q, want legacy-token", credential.Token)
+	if !reflect.DeepEqual(credential, Credential{}) {
+		t.Fatalf("missing repository credential = %#v, want anonymous", credential)
 	}
 
 	client.config.CredentialForRepository = nil
@@ -58,7 +56,7 @@ func TestCredentialResolutionUsesExplicitThenRepositoryThenLegacy(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if credential.Token != "legacy-token" {
-		t.Fatalf("legacy credential = %q, want legacy-token", credential.Token)
+	if !reflect.DeepEqual(credential, Credential{}) {
+		t.Fatalf("no resolver credential = %#v, want anonymous", credential)
 	}
 }
