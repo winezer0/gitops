@@ -118,6 +118,12 @@ type Config struct {
 	MaxSSHIdentityFiles int
 	// CredentialForRepository resolves credentials using the normalized repository protocol, host, port, and path.
 	CredentialForRepository func(Repository) (Credential, error)
+	// ProbeTransportsFor enables concurrent discovery for scheme-less URLs only.
+	// Return distinct allowed transports; HTTP must be explicitly included by policy.
+	// Each candidate resolves its own credential and never falls back to another transport.
+	ProbeTransportsFor func(Repository) ([]string, error)
+	// ProbeTimeout bounds automatic discovery before a clone; zero uses 15 seconds.
+	ProbeTimeout time.Duration
 }
 
 type Client struct {
@@ -155,6 +161,7 @@ type Reference struct {
 }
 
 type ProbeResult struct {
+	Attempts                 []ProbeAttempt
 	Repository               Repository
 	DefaultBranch            string
 	ResolvedRef              string
@@ -166,6 +173,14 @@ type ProbeResult struct {
 	Engine                   string
 	CommitValidationDeferred bool
 	Diagnostic               *Diagnostic
+}
+
+// ProbeAttempt describes one discovery candidate without exposing credentials.
+type ProbeAttempt struct {
+	URL        string
+	Transport  string
+	Succeeded  bool
+	Diagnostic *Diagnostic
 }
 
 type CloneRequest struct {

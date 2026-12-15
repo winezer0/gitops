@@ -15,6 +15,9 @@ import (
 
 // NewClient validates configuration and creates a Git operation client.
 func NewClient(config Config) (*Client, error) {
+	if config.ProbeTimeout < 0 {
+		return nil, fmt.Errorf("probe timeout must not be negative")
+	}
 	if config.Timeout < 0 {
 		return nil, fmt.Errorf("timeout must not be negative")
 	}
@@ -32,6 +35,9 @@ func NewClient(config Config) (*Client, error) {
 
 // Probe reads a repository's advertised references and resolves an optional ref.
 func (client *Client) Probe(ctx context.Context, request ProbeRequest) (ProbeResult, error) {
+	if client.config.ProbeTransportsFor != nil && isShorthandHTTPURL(request.URL) {
+		return client.probeConcurrent(ctx, request)
+	}
 	started := time.Now()
 	if request.Timeout < 0 {
 		return ProbeResult{}, operationError(fmt.Errorf("probe timeout must not be negative"))
@@ -75,7 +81,7 @@ func (client *Client) Probe(ctx context.Context, request ProbeRequest) (ProbeRes
 				err = fallbackFailure(err, fallbackErr, repository, request.Ref, timeout, time.Since(started))
 			} else {
 				err = nil
-				result.Repository = repository
+				result.Repository = sshRepository
 				diagnostic := fallbackSuccessDiagnostic(repository, result.ResolvedRef, timeout, time.Since(started), sshCredentialSource(client.config, sshCredential))
 				diagnostic.HTTPStatusCode = httpStatusCode
 				result.Diagnostic = &diagnostic
@@ -93,7 +99,7 @@ func (client *Client) Probe(ctx context.Context, request ProbeRequest) (ProbeRes
 				err = httpsFallbackFailure(err, fallbackErr, repository, request.Ref, timeout, time.Since(started), TransportHTTPS)
 			} else {
 				err = nil
-				result.Repository = repository
+				result.Repository = httpsRepository
 				diagnostic := httpsFallbackSuccessDiagnostic(repository, result.ResolvedRef, timeout, time.Since(started), httpsRepository.Transport)
 				diagnostic.HTTPStatusCode = httpStatusCode
 				result.Diagnostic = &diagnostic
@@ -155,6 +161,17 @@ func (client *Client) Clone(ctx context.Context, request CloneRequest) (cloneRes
 	}
 	if request.Commit == "" && isCommit(request.Ref) {
 		request.Commit = request.Ref
+	}
+	if client.config.ProbeTransportsFor != nil && isShorthandHTTPURL(request.URL) {
+		selected, probeErr := client.Probe(ctx, ProbeRequest{URL: request.URL, Ref: request.Ref, Credential: request.Credential, Timeout: client.discoveryTimeout(), OnEvent: request.OnEvent})
+		if probeErr != nil {
+			return CloneResult{}, probeErr
+		}
+		request.URL = selected.Repository.URL
+		repository, credential, err = client.prepare(ctx, request.URL, request.Credential)
+		if err != nil {
+			return CloneResult{}, operationError(err)
+		}
 	}
 	destination, exists, err := client.prepareDestination(request.Destination, (request.ReusePinned && request.Commit != "") || request.ReplaceExisting)
 	if err != nil {
@@ -234,7 +251,7 @@ func (client *Client) Clone(ctx context.Context, request CloneRequest) (cloneRes
 				} else {
 					err = httpsFallbackFailure(err, fallbackErr, repository, request.Ref, timeout, time.Since(started), TransportHTTPS)
 				}
-			} else if restoreErr := restoreWorkspaceOrigin(staging, repository); restoreErr != nil {
+			} else if restoreErr := restoreWorkspaceOrigin(staging, fallbackRepository); restoreErr != nil {
 				err = operationError(restoreErr)
 			} else {
 				err = nil
@@ -245,7 +262,7 @@ func (client *Client) Clone(ctx context.Context, request CloneRequest) (cloneRes
 				} else {
 					fallbackCredentialSource = "configured " + strings.ToUpper(fallbackRepository.Transport) + " credential"
 				}
-				result.Repository = repository
+				result.Repository = fallbackRepository
 			}
 		}
 	}

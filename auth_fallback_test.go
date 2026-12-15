@@ -311,8 +311,8 @@ func TestHTTPSAuthenticationFailureFallsBackToSSHForProbeAndClone(t *testing.T) 
 		}
 		t.Fatalf("SSH fallback probe failed: %v", err)
 	}
-	if probe.Repository.Transport != "https" || probe.Diagnostic == nil || probe.Diagnostic.Transport != sshFallbackTransport {
-		t.Fatalf("probe did not preserve the source URL and fallback diagnostic: %#v", probe)
+	if probe.Repository.Transport != TransportSSH || probe.Diagnostic == nil || probe.Diagnostic.Transport != sshFallbackTransport {
+		t.Fatalf("probe did not return the successful URL and fallback diagnostic: %#v", probe)
 	}
 	if probe.Diagnostic.HTTPStatusCode != http.StatusUnauthorized {
 		t.Fatalf("fallback diagnostic HTTP status = %d, want %d", probe.Diagnostic.HTTPStatusCode, http.StatusUnauthorized)
@@ -329,10 +329,10 @@ func TestHTTPSAuthenticationFailureFallsBackToSSHForProbeAndClone(t *testing.T) 
 	if err != nil {
 		t.Fatalf("SSH fallback clone failed: %v", err)
 	}
-	if clone.Repository.Transport != "https" {
-		t.Fatalf("clone result transport = %q, want original HTTPS transport", clone.Repository.Transport)
+	if clone.Repository.Transport != TransportSSH {
+		t.Fatalf("clone result transport = %q, want actual SSH transport", clone.Repository.Transport)
 	}
-	if valid, _, err := client.ValidateCheckout(destination, repositoryURL, clone.Commit); err != nil || !valid {
+	if valid, _, err := client.ValidateCheckout(destination, probe.Repository.URL, clone.Commit); err != nil || !valid {
 		t.Fatalf("fallback checkout origin was not restored: valid=%t err=%v", valid, err)
 	}
 	if got := httpsRequests.Load(); got != 2 {

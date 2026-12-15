@@ -1,5 +1,12 @@
 # 实施记录
 
+## Concurrent protocol discovery (2026-12-15)
+
+- `Config.ProbeTransportsFor` opts scheme-less URLs into protocol discovery. The application chooses permitted transports and resolves one credential for each repository protocol; HTTP requires explicit inclusion. Individual candidates disable transport fallback to avoid duplicate work or credential crossover.
+- Probe and pre-clone discovery share the same implementation. Candidates share one deadline and global/per-host connection limits (32/4 across clients). The first candidate that successfully resolves the requested reference wins immediately; remaining candidates are canceled without waiting for their natural timeout or cleanup. Buffered results and a closed event gate let canceled workers release resources without sending late callbacks. All failures are aggregated when no candidate succeeds.
+- `ProbeResult.Attempts` records each candidate, including candidates canceled after selection. The successful repository URL, including `.git` suffix retries, is used for clone. Explicit authentication fallback now also returns the actual successful transport URL instead of the original address.
+- Targeted tests cover a stalled TLS handshake alongside a real SSH Git server, real SSH clone and origin verification, an unresponsive credential callback, shared deadlines, parent cancellation, policy before credential lookup, escaped paths/ports, credential isolation, and limiter cleanup. No full suite or race run was requested.
+
 ## HTTP Git 仓库（2026-12-15）
 
 - 显式 `http://` 地址与 HTTPS 共用现有解析、认证、探测和克隆入口；未新增平行 API。HTTP 使用同一受控 go-git HTTP 传输和主机重定向校验；HTTPS 到 HTTP 的降级仍被拒绝。

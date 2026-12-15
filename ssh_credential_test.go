@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -108,10 +109,7 @@ func TestSSHHostCredentialAuthenticatesWithoutInteractiveShell(t *testing.T) {
 
 func TestGoGitSSHProbeAndCloneUseInProcessTransport(t *testing.T) {
 	bare := createBareFixture(t)
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
+	listener, httpsStarted := newConcurrentSSHListener(t)
 	defer listener.Close()
 
 	_, hostPrivate, err := ed25519.GenerateKey(rand.Reader)
@@ -145,6 +143,7 @@ func TestGoGitSSHProbeAndCloneUseInProcessTransport(t *testing.T) {
 	go serveGitUploadPackOverSSH(listener, serverConfig, bare)
 
 	client, err := NewClient(Config{
+		ProbeTransportsFor: func(Repository) ([]string, error) { return []string{TransportHTTPS, TransportSSH}, nil },
 		AllowedHosts:       []string{listener.Addr().String()},
 		SSHHostKeyCallback: ssh.FixedHostKey(hostSigner.PublicKey()),
 		Timeout:            10 * time.Second,
@@ -153,34 +152,80 @@ func TestGoGitSSHProbeAndCloneUseInProcessTransport(t *testing.T) {
 		t.Fatal(err)
 	}
 	repositoryURL := fmt.Sprintf("ssh://git@%s/repo.git", listener.Addr().String())
-	probe, err := client.Probe(context.Background(), ProbeRequest{URL: repositoryURL, Credential: &credential})
-	if err != nil {
-		var operationError *OperationError
-		_ = errors.As(err, &operationError)
-		t.Fatalf("SSH probe failed: %v; cause=%T %v", err, operationError.Cause, operationError.Cause)
-	}
-	if probe.DefaultBranch != "main" || probe.ResolvedCommit == "" {
-		t.Fatalf("SSH probe returned unexpected refs: %#v", probe)
-	}
-	destination := filepath.Join(t.TempDir(), "checkout")
-	clone, err := client.Clone(context.Background(), CloneRequest{
-		URL: repositoryURL, Ref: "main", Destination: destination, Credential: &credential,
-	})
-	if err != nil {
-		for cause := err; cause != nil; cause = errors.Unwrap(cause) {
-			t.Logf("SSH clone error: %T %v", cause, cause)
+	t.Run("winner returns before an unresponsive candidate", func(t *testing.T) {
+		blocked := make(chan struct{})
+		release := make(chan struct{})
+		defer close(release)
+		var httpsCalls atomic.Int32
+		isolated := *client
+		isolated.config.CredentialForRepository = func(repository Repository) (Credential, error) {
+			if repository.Transport == TransportHTTPS && httpsCalls.Add(1) == 2 {
+				close(blocked)
+				<-release // Simulates an integration callback that ignores cancellation.
+			}
+			if repository.Transport == TransportSSH {
+				<-blocked
+				return credential, nil
+			}
+			return Credential{}, nil
 		}
-		t.Fatalf("SSH clone failed: %v", err)
+		done := make(chan candidateProbeResult, 1)
+		go func() {
+			result, err := isolated.Probe(context.Background(), ProbeRequest{URL: listener.Addr().String() + "/repo.git", Ref: "main", Timeout: 10 * time.Second})
+			done <- candidateProbeResult{result: result, err: err}
+		}()
+		select {
+		case completed := <-done:
+			if completed.err != nil || completed.result.Repository.Transport != TransportSSH || completed.result.ResolvedCommit == "" || len(completed.result.Attempts) != 2 {
+				t.Fatalf("winner = %#v, %v", completed.result, completed.err)
+			}
+			if completed.result.Attempts[0].Succeeded || completed.result.Attempts[0].Diagnostic == nil {
+				t.Fatal("unfinished HTTPS candidate was not marked canceled")
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("successful SSH discovery waited for the blocked HTTPS candidate")
+		}
+	})
+	for _, input := range []string{repositoryURL, listener.Addr().String() + "/repo.git"} {
+		t.Run(input, func(t *testing.T) {
+			probe, err := client.Probe(context.Background(), ProbeRequest{URL: input, Ref: "main", Credential: &credential})
+			if err != nil {
+				var operationError *OperationError
+				_ = errors.As(err, &operationError)
+				t.Fatalf("SSH probe failed: %v; cause=%T %v", err, operationError.Cause, operationError.Cause)
+			}
+			if !strings.Contains(input, "://") && (len(probe.Attempts) != 2 || probe.Repository.Transport != TransportSSH) {
+				t.Fatalf("automatic selection = %#v", probe)
+			}
+			if probe.DefaultBranch != "main" || probe.ResolvedCommit == "" {
+				t.Fatalf("SSH probe returned unexpected refs: %#v", probe)
+			}
+			destination := filepath.Join(t.TempDir(), "checkout")
+			clone, err := client.Clone(context.Background(), CloneRequest{
+				URL: input, Ref: "main", Destination: destination, Credential: &credential,
+			})
+			if err != nil {
+				for cause := err; cause != nil; cause = errors.Unwrap(cause) {
+					t.Logf("SSH clone error: %T %v", cause, cause)
+				}
+				t.Fatalf("SSH clone failed: %v", err)
+			}
+			if clone.Commit != probe.ResolvedCommit {
+				t.Fatalf("SSH clone commit = %s, probe commit = %s", clone.Commit, probe.ResolvedCommit)
+			}
+			if _, err := os.Stat(filepath.Join(destination, "README.md")); err != nil {
+				t.Fatalf("SSH clone did not materialize README: %v", err)
+			}
+			valid, _, err := client.ValidateCheckout(destination, repositoryURL, clone.Commit)
+			if err != nil || !valid {
+				t.Fatalf("SSH clone origin was not restored to its public URL: valid=%t err=%v", valid, err)
+			}
+		})
 	}
-	if clone.Commit != probe.ResolvedCommit {
-		t.Fatalf("SSH clone commit = %s, probe commit = %s", clone.Commit, probe.ResolvedCommit)
-	}
-	if _, err := os.Stat(filepath.Join(destination, "README.md")); err != nil {
-		t.Fatalf("SSH clone did not materialize README: %v", err)
-	}
-	valid, _, err := client.ValidateCheckout(destination, repositoryURL, clone.Commit)
-	if err != nil || !valid {
-		t.Fatalf("SSH clone origin was not restored to its public URL: valid=%t err=%v", valid, err)
+	select {
+	case <-httpsStarted:
+	default:
+		t.Fatal("HTTPS was not attempted concurrently")
 	}
 }
 
