@@ -54,7 +54,7 @@
 - Windows can return a different spelling of the same temporary directory through repository filesystem normalization. Compare directory identity with `os.SameFile` rather than raw path text, while preserving commit, branch, and linked-worktree assertions. Missing paths and non-directories still fail.
 - Targeted regression: SSH fallback probe/clone, local repository inspection, linked worktree inspection, and SSH include containment/cycle/file-limit tests passed locally. Cross-platform acceptance is provided by the existing Linux/Windows CI matrix.
 
-## 主机 HTTP 协议与仓库后缀（本地实施）
+## 主机 HTTP 协议与仓库后缀（v0.0.11）
 
 - Credential.HTTPTransport 是调用方提供的 HTTP/HTTPS 偏好，空值保持 HTTPS；显式仓库 URL 与显式 APIURL 优先。无协议仓库地址先按 HTTPS 解析主机并读取凭证，再按偏好确定实际传输。
 - SSH 回退沿用原有资格判断，目标协议来自同一凭证偏好。HTTP(S) 引用读取失败时仅对无 .git 路径重试一次，成功结果携带实际 URL；克隆对同类失败使用相同候选。
