@@ -13,10 +13,10 @@ GitOps provides the following operations:
 - `Client.Clone`: clones a repository with configurable ref, shallow depth, sparse paths, and recursive submodules.
 - `Client.Checkout`: checks out a branch, tag, or commit.
 - `Client.ValidateCheckout`: validates a local worktree's remote URL, commit, and clean status.
-- `Client.TestCredential`: checks whether credentials can read a specified repository.
+- `Client.Probe`: checks whether credentials can read a specified repository.
 - `Client.TestHostCredential`: supports GitHub, GitLab, Gitea, and configured custom HTTPS user APIs; verifies SSH keys with a host-key-verified handshake.
 
-`TestCredential` checks whether credentials can access a specified repository. `TestHostCredential` does not require a repository path: HTTPS credentials are checked through the selected provider's user API, while SSH credentials are checked with a Go SSH handshake that enforces strict host-key verification. Results expose separate `CredentialStatus` and `ProfileAccess` fields. Failed checks return the result together with `*CredentialTestError`; inspect `Diagnostic.Code` for the specific reason. A successful provider API check does not prove access to a particular private repository. Use `Probe` or `TestCredential` to check repository access.
+`Probe` checks whether credentials can access a specified repository. `TestHostCredential` does not require a repository path: HTTPS credentials are checked through the selected provider's user API, while SSH credentials are checked with a Go SSH handshake that enforces strict host-key verification. Results expose separate `CredentialStatus` and `ProfileAccess` fields. Failed host checks return the result together with `*CredentialTestError`; inspect `Diagnostic.Code` for the specific reason. A successful provider API check does not prove access to a particular private repository. Use `Probe` to check repository access.
 
 Callers should inspect both the result and the error. For example, a profile API scope denial can have `CredentialStatus` set to `accepted` while `ProfileAccess` is `insufficient_scope`:
 
@@ -124,7 +124,7 @@ go test ./...
 go vet ./...
 ```
 
-The default test suite needs no external repositories or credentials. It covers provider API routing and redirect rejection, request/repository/legacy credential precedence, HTTPS and SSH operations, unknown SSH host-key rejection, branch/tag/commit resolution, sparse worktree materialization, and clone destination cleanup after failures. GitHub Actions runs `go test ./...` and `go vet ./...` on Windows and Linux using the Go version declared in `go.mod`.
+The default test suite needs no external repositories or credentials. It covers provider API routing and redirect rejection, request/repository credential precedence, HTTPS and SSH operations, unknown SSH host-key rejection, branch/tag/commit resolution, sparse worktree materialization, and clone destination cleanup after failures. GitHub Actions runs `go test ./...` and `go vet ./...` on Windows and Linux using the Go version declared in `go.mod`.
 
 ## Optional external compatibility tests
 

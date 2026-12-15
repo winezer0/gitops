@@ -10,7 +10,7 @@ GitOps 在调用进程内完成 HTTPS 和 SSH 仓库探测、克隆、引用解�
 
 | 模块 | 职责 |
 | --- | --- |
-| 公共客户端 | 保留 `Probe`、`Clone`、`Checkout`、`ValidateCheckout`、`TestCredential`、`TestHostCredential`，统一处理策略、超时、事件与错误 |
+| 公共客户端 | 保留 `Probe`、`Clone`、`Checkout`、`ValidateCheckout`、`TestHostCredential`，统一处理策略、超时、事件与错误 |
 | Git 引擎 | 以现有 go-git 依赖为起点，实现远程引用枚举、对象下载、检出及本地工作区校验 |
 | HTTPS 与 SSH 传输 | 每次操作使用自己的拨号、认证、代理和信任配置，避免通过可变全局传输配置串用凭证 |
 | 凭证与信任 | 显式凭证优先，其他凭证由调用方按仓库作用域提供。加载企业 CA、known_hosts 或固定主机公钥 |

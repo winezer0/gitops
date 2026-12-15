@@ -13,10 +13,10 @@ GitOps 提供以下操作：
 - `Client.Clone`：克隆仓库，可指定引用、浅克隆深度、稀疏路径和递归子模块策略。
 - `Client.Checkout`：切换到指定分支、标签或提交。
 - `Client.ValidateCheckout`：校验本地工作区的远程地址、提交和干净状态。
-- `Client.TestCredential`：检查凭证是否具有指定仓库的读取权限。
+- `Client.Probe`：检查凭证是否具有指定仓库的读取权限。
 - `Client.TestHostCredential`：HTTPS 支持 GitHub、GitLab、Gitea 和自定义 HTTPS 用户 API；SSH 通过严格校验主机密钥的握手检查密钥。
 
-`TestCredential` 检查凭证是否能访问指定仓库。`TestHostCredential` 不依赖仓库路径：HTTPS 凭证通过相应服务商的用户 API 验证；SSH 凭证通过启用严格主机密钥校验的 Go SSH 握手验证。结果分别提供 `CredentialStatus` 和 `ProfileAccess`，区分令牌是否被接受与用户资料是否可读。检查未通过时，方法会同时返回结果和 `*CredentialTestError`；通过 `Diagnostic.Code` 查看具体原因。用户资料 API 验证不代表凭证有权访问某个私有仓库；如需确认仓库权限，请使用 `Probe` 或 `TestCredential`。
+`Probe` 检查凭证是否能访问指定仓库。`TestHostCredential` 不依赖仓库路径：HTTPS 凭证通过相应服务商的用户 API 验证；SSH 凭证通过启用严格主机密钥校验的 Go SSH 握手验证。结果分别提供 `CredentialStatus` 和 `ProfileAccess`，区分令牌是否被接受与用户资料是否可读。主机凭证检查未通过时，方法会同时返回结果和 `*CredentialTestError`；通过 `Diagnostic.Code` 查看具体原因。用户资料 API 验证不代表凭证有权访问某个私有仓库；如需确认仓库权限，请使用 `Probe`。
 
 调用方应同时检查结果和错误。比如资料 API 返回权限范围不足时，`CredentialStatus` 仍可能是 `accepted`，而 `ProfileAccess` 为 `insufficient_scope`：
 
