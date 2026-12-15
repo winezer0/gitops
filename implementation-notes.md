@@ -1,5 +1,11 @@
 # 实施记录
 
+## HTTP Git 仓库（2026-12-15）
+
+- 显式 `http://` 地址与 HTTPS 共用现有解析、认证、探测和克隆入口；未新增平行 API。HTTP 使用同一受控 go-git HTTP 传输和主机重定向校验；HTTPS 到 HTTP 的降级仍被拒绝。
+- 原 `FallbackSSHOnHTTPSAuthFailure` 直接更名为 `FallbackGitTransportOnAuthFailure` 并迁移调用方，HTTP/HTTPS 认证失败时可按原策略尝试 SSH；SSH 的备用传输仍为 HTTPS。此项为源码破坏性变更，不保留兼容字段。
+- 显式 HTTP URL 可携带配置的凭证，传输为明文；无协议输入的默认解释由集成方决定，TanSpec 仍默认补为 HTTPS。
+
 ## SSH 首次信任与诊断（2026-12-15）
 
 - API 收口移除仅为兼容保留的 `Config.UseCredentialHelpers`、`Config.CredentialFor`、`ErrCredentialHelpersUnsupported`、`EventProcess` 和 `ProcessSnapshot`；移除只包装 `Probe` 的 `TestCredential`。这些是源码破坏性变更，调用方统一改用 `CredentialForRepository`、请求级 `Credential` 和 `Probe`，不保留适配层。

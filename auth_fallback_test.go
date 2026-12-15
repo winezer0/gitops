@@ -55,10 +55,10 @@ func TestAuthenticationFailureWithConfiguredTokenIsNotRetried(t *testing.T) {
 		t.Fatal("failed to parse local test repository URL")
 	}
 	client, err := NewClient(Config{
-		AllowedHosts:                  []string{repository.Host},
-		FallbackSSHOnHTTPSAuthFailure: true,
-		Timeout:                       10 * time.Second,
-		CABundle:                      certificatePEM,
+		AllowedHosts:                      []string{repository.Host},
+		FallbackGitTransportOnAuthFailure: true,
+		Timeout:                           10 * time.Second,
+		CABundle:                          certificatePEM,
 		CredentialForRepository: func(requested Repository) (Credential, error) {
 			if requested.Host != repository.Host {
 				return Credential{}, ErrHostNotAllowed
@@ -88,7 +88,7 @@ func TestAuthenticationFailureWithConfiguredTokenIsNotRetried(t *testing.T) {
 }
 
 func TestShouldFallbackUsesAlternateCredentialsOnlyAfterAuthenticationFailure(t *testing.T) {
-	client, err := NewClient(Config{FallbackSSHOnHTTPSAuthFailure: true, DiscoverSSHKeys: true})
+	client, err := NewClient(Config{FallbackGitTransportOnAuthFailure: true, DiscoverSSHKeys: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -103,6 +103,8 @@ func TestShouldFallbackUsesAlternateCredentialsOnlyAfterAuthenticationFailure(t 
 		want       bool
 	}{
 		{name: "anonymous authentication rejection", repository: repository, err: authenticationFailure, want: true},
+		{name: "HTTP authentication rejection", repository: Repository{Transport: "http"}, err: authenticationFailure, want: true},
+		{name: "HTTP network errors do not fallback", repository: Repository{Transport: "http"}, err: networkFailure},
 		{name: "network errors do not fallback", repository: repository, err: networkFailure},
 		{name: "configured SSH key permits fallback despite HTTPS token", repository: repository, credential: Credential{Token: "token", SSHPrivateKey: []byte("key")}, err: authenticationFailure, want: true},
 		{name: "discovered SSH key permits fallback despite HTTPS token", repository: repository, credential: Credential{Token: "token"}, err: authenticationFailure, want: true},
@@ -118,7 +120,7 @@ func TestShouldFallbackUsesAlternateCredentialsOnlyAfterAuthenticationFailure(t 
 }
 
 func TestShouldFallbackHTTPSRequiresConfiguredHTTPSCredential(t *testing.T) {
-	client, err := NewClient(Config{FallbackSSHOnHTTPSAuthFailure: true})
+	client, err := NewClient(Config{FallbackGitTransportOnAuthFailure: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -146,7 +148,7 @@ func TestShouldFallbackHTTPSRequiresConfiguredHTTPSCredential(t *testing.T) {
 
 func TestFallbackFailureDiagnosticDoesNotExposeOriginalError(t *testing.T) {
 	const secret = "fallback-secret-value"
-	err := fallbackFailure(fmt.Errorf("HTTPS token %s was rejected", secret), ErrSSHHostKeyTrustNotConfigured, Repository{Host: "git.example.test"}, "main", time.Minute, time.Second)
+	err := fallbackFailure(fmt.Errorf("HTTPS token %s was rejected", secret), ErrSSHHostKeyTrustNotConfigured, Repository{Host: "git.example.test", Transport: "https"}, "main", time.Minute, time.Second)
 	var operationError *OperationError
 	if !errors.As(err, &operationError) {
 		t.Fatalf("fallback error type = %T, want *OperationError", err)
@@ -225,13 +227,13 @@ func TestHTTPSAuthenticationFailureFallsBackToSSHForProbeAndClone(t *testing.T) 
 	certificate := httpsServer.Certificate()
 	certificatePEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: certificate.Raw})
 	client, err := NewClient(Config{
-		AllowedHosts:                  []string{"127.0.0.1"},
-		CABundle:                      certificatePEM,
-		DiscoverSSHKeys:               true,
-		FallbackSSHOnHTTPSAuthFailure: true,
-		SSHConfigDir:                  sshDir,
-		SSHHostKeyCallback:            ssh.FixedHostKey(hostSigner.PublicKey()),
-		Timeout:                       10 * time.Second,
+		AllowedHosts:                      []string{"127.0.0.1"},
+		CABundle:                          certificatePEM,
+		DiscoverSSHKeys:                   true,
+		FallbackGitTransportOnAuthFailure: true,
+		SSHConfigDir:                      sshDir,
+		SSHHostKeyCallback:                ssh.FixedHostKey(hostSigner.PublicKey()),
+		Timeout:                           10 * time.Second,
 		CredentialForRepository: func(repository Repository) (Credential, error) {
 			if repository.Transport == "ssh" {
 				return Credential{Token: "https-token-must-not-cross-transport"}, nil
@@ -278,16 +280,20 @@ func TestHTTPSAuthenticationFailureFallsBackToSSHForProbeAndClone(t *testing.T) 
 }
 
 func TestSSHFallbackURLDropsHTTPSPortAndPreservesPath(t *testing.T) {
-	repository, err := ParseURL("https://git.example.test:8443/group/repo.git")
-	if err != nil {
-		t.Fatal(err)
-	}
-	got, err := sshFallbackURL(repository)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if want := "ssh://git@git.example.test/group/repo.git"; got != want {
-		t.Fatalf("SSH fallback URL = %q, want %q", got, want)
+	for _, scheme := range []string{"http", "https"} {
+		t.Run(scheme, func(t *testing.T) {
+			repository, err := ParseURL(scheme + "://git.example.test:8443/group/repo.git")
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := sshFallbackURL(repository)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if want := "ssh://git@git.example.test/group/repo.git"; got != want {
+				t.Fatalf("SSH fallback URL = %q, want %q", got, want)
+			}
+		})
 	}
 }
 

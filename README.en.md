@@ -2,7 +2,7 @@
 
 [简体中文](README.md)
 
-GitOps is a Go package for controlled probing, cloning, and validation of HTTPS and SSH Git repositories inside applications. It provides remote reference resolution, bounded cloning, worktree validation, and credential checks; callers provide credential storage and host/DNS security policies.
+GitOps is a Go package for controlled probing, cloning, and validation of HTTP, HTTPS, and SSH Git repositories inside applications. It provides remote reference resolution, bounded cloning, worktree validation, and credential checks; callers provide credential storage and host/DNS security policies.
 
 ## Features
 
@@ -65,13 +65,13 @@ fmt.Printf("resolved commit: %s\n", result.ResolvedCommit)
 
 ## Credentials and security
 
-Credentials are resolved in this order: the request's explicit credential, then `CredentialForRepository` using the normalized transport, host, port, and path. Host credential tests receive an explicit `CredentialTestRequest.Credential`. Repository callbacks should return credentials only for the requested repository scope. HTTPS credentials use a username and token/password. SSH credentials can use private-key bytes or a private-key path, with an optional passphrase.
+Credentials are resolved in this order: the request's explicit credential, then `CredentialForRepository` using the normalized transport, host, port, and path. Host credential tests receive an explicit `CredentialTestRequest.Credential`. Repository callbacks should return credentials only for the requested repository scope. HTTP and HTTPS repositories use a username and token/password. SSH credentials can use private-key bytes or a private-key path, with an optional passphrase.
 
 The Go engine verifies HTTPS certificates by default and requires an explicit SSH host-key trust source, such as configured `known_hosts` files or an application callback. Local SSH config and key discovery are opt-in through `DiscoverSSHKeys`. Do not put keys or tokens in repository URLs.
 
 Applications can set `SSHTrustOnFirstUseFile` to a persistent `known_hosts` path to record a host key on first contact. Later connections reload this file and reject changed keys; the connection also fails if the key cannot be saved. With this option unset, strict verification remains in effect. Keep the directory persistent and restrict write access to the service account.
 
-To automatically support HTTPS URLs with locally configured SSH keys, enable `FallbackSSHOnHTTPSAuthFailure`. GitOps tries the original HTTPS URL first and only tries SSH for the same host and repository path after an authentication rejection when no HTTPS token or password is configured. The HTTPS port is not reused; SSH uses the local SSH configuration or port 22. Network, TLS, missing-repository, and invalid-reference failures do not trigger fallback. SSH remains subject to the host allowlist and host-key verification. Diagnostics report both attempt results and the SSH credential source without exposing key paths; an explicitly configured HTTPS token or password is never bypassed.
+To retry an alternate Git transport after authentication failure, enable `FallbackGitTransportOnAuthFailure`. GitOps tries the original URL first; eligible HTTP(S) failures can fall back to SSH, and eligible SSH failures can fall back to HTTPS. The original HTTP(S) port is not reused for SSH. Network, TLS, missing-repository, and invalid-reference failures do not trigger fallback; HTTPS never downgrades automatically to HTTP. HTTP URLs must explicitly use `http://`. HTTP transmits repository contents and configured credentials without encryption, so use it only for repositories on trusted networks.
 
 A hostname-only entry in `AllowedHosts` permits custom ports on that host. An entry that includes a port restricts access to that port. Server applications should configure both `AllowedHosts` and `ValidateHost` to apply DNS and SSRF policies before repository, provider API, and submodule requests.
 

@@ -47,6 +47,8 @@ func TestParseURL(t *testing.T) {
 		wantErr                      bool
 	}{
 		{name: "HTTPS", input: "https://Git.Example.com/team/repo.git", host: "git.example.com", transport: "https"},
+		{name: "HTTP", input: "http://Git.Example.com/team/repo.git", host: "git.example.com", transport: "http"},
+		{name: "HTTP embedded password", input: "http://user:secret@git.example.com/repo.git", wantErr: true},
 		{name: "SSH URL", input: "ssh://git@git.example.com:2222/team/repo.git", host: "git.example.com:2222", transport: "ssh"},
 		{name: "scp SSH", input: "git@git.example.com:team/repo.git", host: "git.example.com", transport: "ssh"},
 		{name: "embedded password", input: "https://user:secret@git.example.com/repo.git", wantErr: true},

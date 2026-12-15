@@ -31,7 +31,7 @@ func (engine goGitEngine) Probe(ctx context.Context, repository Repository, requ
 	if err := validateRequestedRef(request.Ref); err != nil {
 		return ProbeResult{}, err
 	}
-	ctx = withGitHTTPRedirectPolicy(ctx, engine.config)
+	ctx = withGitHTTPRedirectPolicy(ctx, engine.config, repository.Transport)
 	proxy, err := parseProxyURL(proxyURL)
 	if err != nil {
 		return ProbeResult{}, err
@@ -67,7 +67,7 @@ func (engine goGitEngine) Clone(ctx context.Context, repository Repository, requ
 	if request.Commit != "" && !isCommit(request.Commit) {
 		return CloneResult{}, ErrInvalidReference
 	}
-	ctx = withGitHTTPRedirectPolicy(ctx, engine.config)
+	ctx = withGitHTTPRedirectPolicy(ctx, engine.config, repository.Transport)
 	proxy, err := parseProxyURL(proxyURL)
 	if err != nil {
 		return CloneResult{}, err
@@ -231,7 +231,7 @@ func goGitOpen(path string) (*git.Repository, error) {
 }
 
 func authMethod(repository Repository, credential Credential, config Config, timeout time.Duration, sink sshAuthEventSink) (transport.AuthMethod, error) {
-	if repository.Transport == "https" {
+	if repository.Transport == TransportHTTP || repository.Transport == TransportHTTPS {
 		if credential.Token == "" && credential.Password == "" {
 			return nil, nil
 		}
@@ -245,7 +245,7 @@ func authMethod(repository Repository, credential Credential, config Config, tim
 		}
 		return &gitHTTP.BasicAuth{Username: username, Password: password}, nil
 	}
-	if repository.Transport != "ssh" {
+	if repository.Transport != TransportSSH {
 		return nil, ErrUnsupportedTransport
 	}
 	if credential.SSHPrivateKeyPath != "" && len(credential.SSHPrivateKey) > 0 {
@@ -317,15 +317,15 @@ func authMethod(repository Repository, credential Credential, config Config, tim
 }
 
 func goGitRemoteURL(repository Repository, config Config, credential Credential) (string, error) {
-	if repository.Transport == "https" {
+	if repository.Transport == TransportHTTP || repository.Transport == TransportHTTPS {
 		parsed, err := url.Parse(repository.URL)
-		if err == nil && parsed.Scheme == "https" && parsed.Hostname() != "" {
-			parsed.Scheme = gitOpsHTTPSProtocol
+		if err == nil && parsed.Scheme == repository.Transport && parsed.Hostname() != "" {
+			parsed.Scheme = gitOpsHTTPProtocolPrefix + repository.Transport
 			return parsed.String(), nil
 		}
 		return repository.URL, nil
 	}
-	if repository.Transport != "ssh" {
+	if repository.Transport != TransportSSH {
 		return repository.URL, nil
 	}
 	var discovered discoveredSSHConfig

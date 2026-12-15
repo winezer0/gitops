@@ -39,11 +39,11 @@ func diagnosticForError(err error, phase string, repository Repository, ref stri
 	case errors.Is(err, ErrInvalidURL):
 		diagnostic.Code, diagnostic.Phase = "invalid_repository_url", "url_validation"
 		diagnostic.Message = "Repository URL is invalid or uses an unsupported transport."
-		diagnostic.Recommendation = "Use an HTTPS or SSH Git URL without embedded credentials, query parameters, or fragments."
+		diagnostic.Recommendation = "Use an HTTP, HTTPS, or SSH Git URL without embedded credentials, query parameters, or fragments."
 	case errors.Is(err, ErrUnsupportedTransport):
 		diagnostic.Code, diagnostic.Phase = "unsupported_git_transport", "url_validation"
 		diagnostic.Message = "Repository URL uses an unsupported Git transport."
-		diagnostic.Recommendation = "Use HTTPS or SSH transport."
+		diagnostic.Recommendation = "Use HTTP, HTTPS, or SSH transport."
 	case errors.Is(err, ErrProxy):
 		diagnostic.Code, diagnostic.Phase = "git_proxy_failed", "proxy_connect"
 		diagnostic.Message = "The configured outbound proxy could not be loaded or initialized."

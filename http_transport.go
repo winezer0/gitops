@@ -9,17 +9,19 @@ import (
 	gitHTTP "github.com/go-git/go-git/v5/plumbing/transport/http"
 )
 
-const gitOpsHTTPSProtocol = "gitops+https"
+const gitOpsHTTPProtocolPrefix = "gitops+"
 
 type gitHTTPRedirectPolicyKey struct{}
 
 type gitHTTPRedirectPolicy struct {
 	allowedHosts []string
 	validateHost func(context.Context, string) error
+	originScheme string
 }
 
-type gitOpsHTTPSClient struct {
+type gitOpsHTTPClient struct {
 	delegate transport.Transport
+	protocol string
 }
 
 func init() {
@@ -27,39 +29,45 @@ func init() {
 		Transport:     http.DefaultTransport,
 		CheckRedirect: validateGitHTTPRedirect,
 	}, &gitHTTP.ClientOptions{RedirectPolicy: gitHTTP.FollowInitialRedirects})
-	transportclient.InstallProtocol(gitOpsHTTPSProtocol, gitOpsHTTPSClient{delegate: delegate})
+	for _, protocol := range []string{TransportHTTP, TransportHTTPS} {
+		transportclient.InstallProtocol(gitOpsHTTPProtocolPrefix+protocol, gitOpsHTTPClient{delegate: delegate, protocol: protocol})
+	}
 }
 
-func (client gitOpsHTTPSClient) NewUploadPackSession(endpoint *transport.Endpoint, auth transport.AuthMethod) (transport.UploadPackSession, error) {
-	return client.delegate.NewUploadPackSession(httpsEndpoint(endpoint), auth)
+func (client gitOpsHTTPClient) NewUploadPackSession(endpoint *transport.Endpoint, auth transport.AuthMethod) (transport.UploadPackSession, error) {
+	return client.delegate.NewUploadPackSession(httpEndpoint(endpoint, client.protocol), auth)
 }
 
-func (client gitOpsHTTPSClient) NewReceivePackSession(endpoint *transport.Endpoint, auth transport.AuthMethod) (transport.ReceivePackSession, error) {
-	return client.delegate.NewReceivePackSession(httpsEndpoint(endpoint), auth)
+func (client gitOpsHTTPClient) NewReceivePackSession(endpoint *transport.Endpoint, auth transport.AuthMethod) (transport.ReceivePackSession, error) {
+	return client.delegate.NewReceivePackSession(httpEndpoint(endpoint, client.protocol), auth)
 }
 
-func httpsEndpoint(endpoint *transport.Endpoint) *transport.Endpoint {
+func httpEndpoint(endpoint *transport.Endpoint, protocol string) *transport.Endpoint {
 	if endpoint == nil {
 		return nil
 	}
 	copy := *endpoint
-	copy.Protocol = "https"
+	copy.Protocol = protocol
 	return &copy
 }
 
-func withGitHTTPRedirectPolicy(ctx context.Context, config Config) context.Context {
+func withGitHTTPRedirectPolicy(ctx context.Context, config Config, originScheme string) context.Context {
 	return context.WithValue(ctx, gitHTTPRedirectPolicyKey{}, gitHTTPRedirectPolicy{
 		allowedHosts: append([]string(nil), config.AllowedHosts...),
 		validateHost: config.ValidateHost,
+		originScheme: originScheme,
 	})
 }
 
 func validateGitHTTPRedirect(request *http.Request, _ []*http.Request) error {
-	if request == nil || request.URL == nil || request.URL.Scheme != "https" || request.URL.User != nil || request.URL.Hostname() == "" {
+	if request == nil || request.URL == nil || request.URL.User != nil || request.URL.Hostname() == "" {
 		return ErrHostNotAllowed
 	}
 	policy, ok := request.Context().Value(gitHTTPRedirectPolicyKey{}).(gitHTTPRedirectPolicy)
 	if !ok {
+		return ErrHostNotAllowed
+	}
+	if request.URL.Scheme != TransportHTTPS && !(policy.originScheme == TransportHTTP && request.URL.Scheme == TransportHTTP) {
 		return ErrHostNotAllowed
 	}
 	host := normalizedURLHost(request.URL)

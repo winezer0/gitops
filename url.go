@@ -53,11 +53,11 @@ func parseURL(raw string) (Repository, error) {
 		return Repository{}, ErrInvalidURL
 	}
 	transport := strings.ToLower(parsed.Scheme)
-	if transport != "https" && transport != "ssh" {
+	if transport != TransportHTTP && transport != TransportHTTPS && transport != TransportSSH {
 		return Repository{}, ErrUnsupportedTransport
 	}
 	if parsed.User != nil {
-		if transport == "https" {
+		if transport == TransportHTTP || transport == TransportHTTPS {
 			return Repository{}, ErrInvalidURL
 		}
 		if _, hasPassword := parsed.User.Password(); hasPassword {

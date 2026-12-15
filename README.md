@@ -2,7 +2,7 @@
 
 [English](README.en.md)
 
-GitOps 是一个 Go 工具包，用于在应用内受控地探测、克隆和校验 HTTPS、SSH Git 仓库。它提供远程引用解析、限额克隆、工作区校验和凭证检查；凭证存储及主机/DNS 安全策略由调用方提供。
+GitOps 是一个 Go 工具包，用于在应用内受控地探测、克隆和校验 HTTP、HTTPS、SSH Git 仓库。它提供远程引用解析、限额克隆、工作区校验和凭证检查；凭证存储及主机/DNS 安全策略由调用方提供。
 
 ## 功能
 
@@ -65,13 +65,13 @@ fmt.Printf("resolved commit: %s\n", result.ResolvedCommit)
 
 ## 凭证和安全
 
-凭证按以下顺序解析：请求显式凭证、基于规范化传输协议/主机/端口/路径的 `CredentialForRepository`。主机凭证测试通过 `CredentialTestRequest.Credential` 显式传入凭证。仓库回调应只返回对应仓库范围的凭证。HTTPS 凭证使用用户名和 Token/密码；SSH 凭证可使用私钥字节或私钥文件路径，并可提供解密口令。
+凭证按以下顺序解析：请求显式凭证、基于规范化传输协议/主机/端口/路径的 `CredentialForRepository`。主机凭证测试通过 `CredentialTestRequest.Credential` 显式传入凭证。仓库回调应只返回对应仓库范围的凭证。HTTP 和 HTTPS 仓库使用用户名和 Token/密码；SSH 凭证可使用私钥字节或私钥文件路径，并可提供解密口令。
 
 Go 引擎默认验证 HTTPS 证书，并要求显式配置 SSH 主机密钥信任来源，例如 `known_hosts` 文件或应用回调。本机 SSH 配置和密钥发现通过 `DiscoverSSHKeys` 显式启用。不要将密钥或令牌放进仓库 URL。
 
 应用可设置 `SSHTrustOnFirstUseFile` 为持久化 `known_hosts` 路径，自动记录首次遇到的主机密钥。后续连接会重新读取该文件并拒绝已记录主机的密钥变化；记录失败时连接也会失败。不设置时仍使用原有严格校验。服务部署时应让该文件所在目录持久化，并限制其他用户的写入权限。
 
-需要自动兼容 HTTPS 地址和本机 SSH 密钥时，可启用 `FallbackSSHOnHTTPSAuthFailure`。GitOps 先尝试原 HTTPS 地址；仅在认证被拒绝且没有 HTTPS Token/密码时，才对同一主机和仓库路径尝试 SSH。HTTPS 端口不会沿用，SSH 端口使用 SSH 配置或默认端口 22。网络、TLS、仓库不存在或引用错误不会触发回退。SSH 仍须通过主机白名单和主机密钥校验；诊断会说明两次尝试结果和 SSH 凭证来源，但不会显示密钥路径。显式 HTTPS Token/密码认证失败时不会改用 SSH。
+需要在 HTTP(S) 与 SSH 认证失败后尝试备用传输时，可启用 `FallbackGitTransportOnAuthFailure`。GitOps 先尝试原地址；符合回退条件时，HTTP(S) 可尝试 SSH，SSH 可尝试 HTTPS。原 HTTP(S) 端口不会沿用到 SSH。网络、TLS、仓库不存在或引用错误不会触发回退；HTTPS 不会自动降级到 HTTP。HTTP 地址必须显式填写 `http://`，无协议地址由集成方决定如何补全。HTTP 会明文传输仓库内容和配置的凭证，请只用于可信网络中的仓库。
 
 `AllowedHosts` 中只写主机名时，允许该主机使用自定义端口；写入主机名和端口时，只允许该端口。服务端应用应同时配置 `AllowedHosts` 和 `ValidateHost`，以便在访问仓库、服务商 API 和子模块前应用 DNS 与 SSRF 安全策略。
 

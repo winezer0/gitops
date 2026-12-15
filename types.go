@@ -90,10 +90,10 @@ type Config struct {
 	Timeout         time.Duration
 	MaxCloneBytes   int64
 	DestinationRoot string
-	// FallbackSSHOnHTTPSAuthFailure enables switching Git transports after authentication failures when alternate credentials are available.
-	FallbackSSHOnHTTPSAuthFailure bool
-	ValidateHost                  func(context.Context, string) error
-	ProxyFor                      func(context.Context) (string, error)
+	// FallbackGitTransportOnAuthFailure enables switching between HTTP(S) and SSH after authentication failures when alternate credentials are available.
+	FallbackGitTransportOnAuthFailure bool
+	ValidateHost                      func(context.Context, string) error
+	ProxyFor                          func(context.Context) (string, error)
 	// CABundle contains additional PEM certificates trusted for HTTPS operations.
 	CABundle []byte
 	// SSHKnownHostsFiles enables strict SSH host-key verification against these files.
@@ -127,6 +127,12 @@ type Repository struct {
 	Transport string
 	Path      string
 }
+
+const (
+	TransportHTTP  = "http"
+	TransportHTTPS = "https"
+	TransportSSH   = "ssh"
+)
 
 type ProbeRequest struct {
 	URL           string

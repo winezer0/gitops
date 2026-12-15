@@ -121,6 +121,118 @@ func TestHTTPSCrossOriginRedirectDoesNotForwardCredential(t *testing.T) {
 	}
 }
 
+func TestHTTPProbeSendsConfiguredCredential(t *testing.T) {
+	disableHTTPProxyEnvironment(t)
+	const token = "http-test-secret"
+	var received atomic.Bool
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		_, password, ok := request.BasicAuth()
+		received.Store(ok && password == token)
+		writer.Header().Set("WWW-Authenticate", `Basic realm="gitops-test"`)
+		writer.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer server.Close()
+	repositoryURL := server.URL + "/team/private.git"
+	repository, err := ParseURL(repositoryURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, err := NewClient(Config{AllowedHosts: []string{repository.Host}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = client.Probe(context.Background(), ProbeRequest{URL: repositoryURL, Credential: &Credential{Username: "git", Token: token}})
+	if ErrorCode(err) != string(ErrorAuthentication) || !received.Load() {
+		t.Fatalf("HTTP credential probe error = %v, received = %t", err, received.Load())
+	}
+	if strings.Contains(err.Error(), token) {
+		t.Fatal("HTTP diagnostic exposed the credential")
+	}
+}
+
+func TestHTTPSRedirectCannotDowngradeToHTTP(t *testing.T) {
+	disableHTTPProxyEnvironment(t)
+	var targetRequests atomic.Int32
+	target := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		targetRequests.Add(1)
+	}))
+	defer target.Close()
+	origin := httptest.NewTLSServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		http.Redirect(writer, request, target.URL+request.URL.RequestURI(), http.StatusFound)
+	}))
+	defer origin.Close()
+	repositoryURL := origin.URL + "/team/repo.git"
+	repository, err := ParseURL(repositoryURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, err := NewClient(Config{AllowedHosts: []string{repository.Host, strings.TrimPrefix(target.URL, "http://")}, CABundle: testCABundle(t, origin)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = client.Probe(context.Background(), ProbeRequest{URL: repositoryURL, Credential: &Credential{Username: "git", Token: "secret"}})
+	if err == nil || targetRequests.Load() != 0 {
+		t.Fatalf("HTTPS downgrade error = %v, target requests = %d", err, targetRequests.Load())
+	}
+}
+
+func TestHTTPRedirectValidatesTargetBeforeRequest(t *testing.T) {
+	disableHTTPProxyEnvironment(t)
+	var targetRequests atomic.Int32
+	target := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		targetRequests.Add(1)
+	}))
+	defer target.Close()
+	origin := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		http.Redirect(writer, request, target.URL+request.URL.RequestURI(), http.StatusFound)
+	}))
+	defer origin.Close()
+	repositoryURL := origin.URL + "/team/repo.git"
+	repository, err := ParseURL(repositoryURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, err := NewClient(Config{AllowedHosts: []string{repository.Host}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = client.Probe(context.Background(), ProbeRequest{URL: repositoryURL, Credential: &Credential{Username: "git", Token: "secret"}})
+	if !errors.Is(err, ErrHostNotAllowed) || targetRequests.Load() != 0 {
+		t.Fatalf("HTTP redirect error = %v, target requests = %d", err, targetRequests.Load())
+	}
+}
+
+func TestHTTPCrossOriginRedirectDoesNotForwardCredential(t *testing.T) {
+	disableHTTPProxyEnvironment(t)
+	const token = "http-cross-origin-secret"
+	var originReceived, targetReceived atomic.Bool
+	target := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		_, password, ok := request.BasicAuth()
+		targetReceived.Store(ok && password == token)
+		writer.WriteHeader(http.StatusNotFound)
+	}))
+	defer target.Close()
+	origin := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		_, password, ok := request.BasicAuth()
+		originReceived.Store(ok && password == token)
+		http.Redirect(writer, request, target.URL+request.URL.RequestURI(), http.StatusFound)
+	}))
+	defer origin.Close()
+	repositoryURL := origin.URL + "/team/repo.git"
+	repository, err := ParseURL(repositoryURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, err := NewClient(Config{AllowedHosts: []string{repository.Host, strings.TrimPrefix(target.URL, "http://")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = client.Probe(context.Background(), ProbeRequest{URL: repositoryURL, Credential: &Credential{Username: "git", Token: token}})
+	if !originReceived.Load() || targetReceived.Load() {
+		t.Fatalf("HTTP redirect credential routing: origin = %t, target = %t", originReceived.Load(), targetReceived.Load())
+	}
+}
+
 func testCABundle(t *testing.T, servers ...*httptest.Server) []byte {
 	t.Helper()
 	var bundle []byte

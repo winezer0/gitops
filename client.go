@@ -248,7 +248,7 @@ func (client *Client) Clone(ctx context.Context, request CloneRequest) (cloneRes
 	result.Path = destination
 	diagnostic := Diagnostic{Code: "git_clone_succeeded", Phase: "checkout", Message: "Git repository was cloned successfully.", Host: repository.Host, Ref: result.ResolvedRef, Transport: repository.Transport, Duration: time.Since(started), Timeout: timeout}
 	if fallbackUsed {
-		if repository.Transport == "https" {
+		if repository.Transport == TransportHTTP || repository.Transport == TransportHTTPS {
 			diagnostic = fallbackSuccessDiagnostic(repository, result.ResolvedRef, timeout, time.Since(started), fallbackCredentialSource)
 		} else {
 			diagnostic = httpsFallbackSuccessDiagnostic(repository, result.ResolvedRef, timeout, time.Since(started))
