@@ -1,25 +1,46 @@
-# Changelog
+# 更新日志
+
+## [0.0.9] - 2026-12-15
+
+- 新增可选的 SSH 首次连接信任：设置 `Config.SSHTrustOnFirstUseFile` 后，将未知主机密钥写入指定的持久化 `known_hosts` 文件；后续连接正常校验，密钥变化或写入失败时拒绝连接。未设置时继续严格校验。
+- 首次信任通过请求事件报告；未知密钥、密钥变化和信任文件写入失败提供结构化诊断。
+- **破坏性变更**：移除旧的 `Config.CredentialFor`、`Config.UseCredentialHelpers`、`ErrCredentialHelpersUnsupported`、`Client.TestCredential`、`EventProcess` 和 `ProcessSnapshot`。仓库凭证改用 `CredentialForRepository` 或请求级 `Credential`；仓库访问验证改用 `Probe`，主机凭证验证继续使用 `TestHostCredential` 并显式传入凭证。
+- 更新中英文 README、设计文档、调用方和相关测试。
+
+## [0.0.8] - 2026-12-13
+
+- 优化 go-git 检出时的文件写入流程，提高检出性能，并补充文件系统行为测试。
+
+## [0.0.7] - 2026-12-12
+
+- 增加 Git 认证失败时 HTTPS 与 SSH 之间的双向传输回退。
+- 修复回退过程中显式传入的凭证未被保留的问题。
 
 ## [0.0.6] - 2026-12-01
 
-- Preserve clone staging-cleanup failures alongside the original operation error, with bounded Windows file-lock retries independent of caller cancellation.
-- Apply the same retry policy to backup removal and cover cancellation after backup, restore failure, and retained recovery copies.
+- 克隆暂存目录清理失败时，同时保留原始操作错误和清理错误；Windows 文件占用采用有次数上限、独立于调用取消状态的重试。
+- 备份目录清理采用相同重试策略，并覆盖备份后取消、恢复失败和保留恢复副本等情况。
 
 ## [0.0.5] - 2026-11-30
 
-- Retry transient Windows directory-publication locks with bounded, cancellable waits; preserve rollback after cancellation.
-- Classify local filesystem failures separately from network errors while preserving original causes and redacted public diagnostics.
-- Isolate non-repository acceptance fixtures from parent Git repositories.
+- 对 Windows 目录发布时的短暂文件占用进行有限、可取消的重试；取消后仍执行必要的回滚。
+- 将本地文件系统错误与网络错误分别分类，同时保留原始错误原因并对公开诊断脱敏。
+- 增加只读本地仓库检查、提交解析和结构化文件差异，复用现有 go-git 引擎及仓库发现逻辑。
+- 覆盖暂存重命名、重建已删除文件、初始及合并提交、关联工作区和取消操作；隔离非仓库测试夹具，避免受父级 Git 仓库影响。
 
-- Add read-only local repository inspection, commit resolution, and structured file differences using the existing go-git engine.
-- Share repository discovery and commit resolution with checkout validation and checkout.
-- Cover staged renames, recreated deleted files, initial/merge commits, linked worktrees, and cancellation.
+## [0.0.4] - 2026-11-24
 
+- 支持 HTTPS 目标在符合回退条件时尝试 SSH 认证。
+
+## [0.0.3] - 2026-11-20
+
+- 修复 Windows SSH 用户目录路径别名处理，并补充 SSH 身份文件路径比较测试。
+- 明确中英文 README 中的能力说明。
 
 ## [0.0.2] - 2026-11-20
 
-### Breaking changes / 破坏性变更
+### 破坏性变更
 
-- Replaced `CredentialTestResult.Authenticated` with `CredentialStatus` and `ProfileAccess`. / 将 `CredentialTestResult.Authenticated` 替换为 `CredentialStatus` 和 `ProfileAccess`。
-- `Client.TestHostCredential` now returns its diagnostic result together with `*CredentialTestError` when a check fails. Callers should use `errors.As` and inspect `Diagnostic.Code`. / `Client.TestHostCredential` 检查未通过时会同时返回诊断结果和 `*CredentialTestError`；调用方应使用 `errors.As` 并检查 `Diagnostic.Code`。
-- A profile API scope denial reports an accepted credential with `ProfileAccessInsufficientScope`, while still returning a typed error. This does not establish repository access. / 资料 API 权限范围不足时，结果表示凭证已接受、`ProfileAccessInsufficientScope`，同时仍返回类型化错误；该结果不代表具备仓库访问权限。
+- 将 `CredentialTestResult.Authenticated` 替换为 `CredentialStatus` 和 `ProfileAccess`。
+- `Client.TestHostCredential` 检查失败时同时返回诊断结果和 `*CredentialTestError`；调用方应使用 `errors.As` 并检查 `Diagnostic.Code`。
+- 用户资料 API 权限不足时，结果可表示凭证已被接受且 `ProfileAccessInsufficientScope`，但仍返回类型化错误；该结果不证明具备仓库访问权限。
