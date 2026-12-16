@@ -3,6 +3,7 @@ package gitops
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -34,6 +35,52 @@ func TestCredentialScopeValidation(t *testing.T) {
 			_, err := NewClient(test.config)
 			if !errors.Is(err, test.want) {
 				t.Fatalf("got %v want %v", err, test.want)
+			}
+		})
+	}
+}
+
+func TestStrictCredentialScopesSelectNearestIdentityPerProtocol(t *testing.T) {
+	for _, strict := range []bool{false, true} {
+		t.Run(fmt.Sprintf("strict=%t", strict), func(t *testing.T) {
+			client, err := NewClient(Config{
+				StrictCredentialScopes: strict,
+				CredentialsByHost: map[string]ProtocolCredentials{
+					"git.example.test:443": {TransportHTTPS: {Token: "port"}},
+					"git.example.test":     {TransportHTTPS: {Token: "host"}, TransportSSH: {SSHPrivateKey: []byte("host-key")}},
+				},
+				DefaultCredentials: ProtocolCredentials{TransportHTTPS: {Token: "default"}, TransportHTTP: {Token: "common-http"}},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			plan, err := client.PlanCredentials("https://git.example.test:443/team/repo.git")
+			if err != nil {
+				t.Fatal(err)
+			}
+			var tokens []string
+			for _, attempt := range plan {
+				if attempt.Transport == TransportHTTPS {
+					tokens = append(tokens, attempt.Credential.Token)
+				}
+			}
+			want := []string{"port", "host", "default"}
+			if strict {
+				want = []string{"port"}
+			}
+			if !reflect.DeepEqual(tokens, want) {
+				t.Fatalf("identities=%v, want %v", tokens, want)
+			}
+			other, err := client.PlanCredentials("git@git.example.test:team/repo.git")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strict && (len(other) != 2 || other[0].Transport != TransportSSH || other[1].Credential.Token != "host") {
+				t.Fatalf("strict scopes lost a protocol: %+v", other)
+			}
+			unmatched, err := client.PlanCredentials("other.example.test/team/repo.git")
+			if err != nil || len(unmatched) != 2 || unmatched[0].Credential.Token != "default" || unmatched[1].Credential.Token != "common-http" {
+				t.Fatalf("defaults unavailable for unmatched host: %v", err)
 			}
 		})
 	}

@@ -101,10 +101,14 @@ type Config struct {
 	// DefaultCredentials are tried after host identities. Local discovery is used
 	// only when no configured identity exists for the host and defaults.
 	DefaultCredentials ProtocolCredentials
-	AllowedHosts       []string
-	Timeout            time.Duration
-	MaxCloneBytes      int64
-	DestinationRoot    string
+	// StrictCredentialScopes selects only the most specific configured scope per
+	// protocol (host:port, hostname, then default). Rejected identities never fall
+	// through to a broader scope on that protocol. False retains ordered retries.
+	StrictCredentialScopes bool
+	AllowedHosts           []string
+	Timeout                time.Duration
+	MaxCloneBytes          int64
+	DestinationRoot        string
 	// FallbackGitTransportOnAuthFailure enables switching between HTTP(S) and SSH after authentication failures when alternate credentials are available.
 	FallbackGitTransportOnAuthFailure bool
 	ValidateHost                      func(context.Context, string) error

@@ -187,3 +187,9 @@
 - Additive optional Config.SSHPrivateKeyRoot preserves unrestricted explicit paths when empty; inline keys remain supported. Root.Open prevents path escape through symlinks/junctions. Local setup failures are non-retryable invalid_input with safe structured diagnostics, not repository not_found.
 - ParsePrivateKey first detects missing passphrases before decryption; the prior go-git constructor blurred missing and wrong passphrases. Credential attempts preserve structured messages while still enriching HTTP status; an early-return approach was rejected because it lost HTTP 403 detail.
 - Acceptance: targeted SSH/credential/configuration/filesystem diagnostic tests and go vet passed. Windows junction escape rejection was exercised; symbolic-link creation lacked privilege. Permission denial used a typed synthetic error, not a real ACL change. No full/race suite or external corporate clone was run.
+
+## Strict configured credential scopes (2026-12-16)
+
+- Unified TanSpec credentials require a host identity to override the common identity on the same protocol. Existing PlanCredentials always queued broader scopes, so a rejected dedicated credential could silently change accounts.
+- Config.StrictCredentialScopes selects the nearest configured scope per protocol (host:port, hostname, default). The default retains existing ordered retries for other consumers. Different configured protocols remain candidates; configured failures never activate local discovery. Selection stays in GitOps rather than a TanSpec retry loop.
+- Table-driven tests verify strict and legacy ordering, host:port precedence, mixed protocols and unmatched-host defaults. Selected credential/auth-plan tests and go vet passed; no full suite or race run. TanSpec integration verifies actual local HTTP probe/clone with dedicated and common credentials plus failure diagnostics.

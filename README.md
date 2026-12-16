@@ -76,7 +76,7 @@ fmt.Printf("resolved commit: %s\n", result.ResolvedCommit)
 `Probe` 和 `Clone` 由 GitOps 统一按以下顺序选择凭证：
 
 1. 请求显式传入的 `Credential` 优先于配置和本地 SSH 发现。
-2. `Config.CredentialsByHost` 优先于 `Config.DefaultCredentials`；精确的主机和端口配置优先于仅主机名配置。每个范围内先尝试 URL 对应协议，再尝试已配置的 HTTPS、SSH；无协议地址还可使用显式配置的 HTTP 凭证。同协议的相同凭证只尝试一次。
+2. `Config.CredentialsByHost` 优先于 `Config.DefaultCredentials`；精确的主机和端口配置优先于仅主机名配置。每个范围内先尝试 URL 对应协议，再尝试已配置的 HTTPS、SSH；无协议地址还可使用显式配置的 HTTP 凭证。同协议的相同凭证只尝试一次。设置 `StrictCredentialScopes: true` 后，每种协议仅选择最具体的配置范围，失败后不会在同一协议重试更宽范围；默认保留按范围依次重试的行为。两种模式均不会在配置凭证失败后回退本地发现。
 3. 仅在没有适用的主机或默认凭证时，才使用 `CredentialForRepository`，随后才允许已启用的本地 SSH 发现（`DiscoverSSHKeys`）或匿名访问。已有配置凭证时不读取本地 SSH 配置和私钥；配置凭证尝试失败也不会回退到本地 SSH。
 
 配置尝试共用一次请求超时。认证、缺少凭证、远端仓库不存在错误可继续下一项配置；网络、TLS、本地文件、引用、取消、超时和主机密钥错误立即停止。切换协议保留仓库路径，自定义端口必须提供对应协议的明确 URL；显式 HTTPS/SSH 地址不会降级到 HTTP。

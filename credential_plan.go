@@ -59,6 +59,7 @@ func (client *Client) PlanCredentials(raw string) ([]CredentialAttempt, error) {
 	var attempts []CredentialAttempt
 	var conversionErrors []string
 	seen := []CredentialAttempt{}
+	selectedProtocols := make(map[string]bool)
 	configured := false
 	for _, scope := range scopes {
 		for _, credential := range scope.credentials {
@@ -69,6 +70,10 @@ func (client *Client) PlanCredentials(raw string) ([]CredentialAttempt, error) {
 			if !ok || containsCredential(seen, credential, protocol) || !credentialSupports(credential, protocol) {
 				continue
 			}
+			if config.StrictCredentialScopes && selectedProtocols[protocol] {
+				continue
+			}
+			selectedProtocols[protocol] = true
 			candidateURL, convertErr := credentialURL(repository, protocol)
 			if shorthand && protocol == TransportHTTP {
 				candidateURL, convertErr = strings.Replace(repository.URL, "https://", "http://", 1), nil
