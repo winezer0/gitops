@@ -254,7 +254,7 @@ func TestHTTPSAuthenticationFailureFallsBackToSSHForProbeAndClone(t *testing.T) 
 		return nil, nil
 	}}
 	serverConfig.AddHostKey(hostSigner)
-	go serveGitUploadPackOverSSH(sshListener, serverConfig, bare)
+	go serveGitUploadPackOverSSH(sshListener, serverConfig, bare, "/team/private.git")
 
 	_, sshDir := prepareSSHHome(t)
 	identityPath := filepath.Join(sshDir, "fallback-key")
@@ -302,7 +302,7 @@ func TestHTTPSAuthenticationFailureFallsBackToSSHForProbeAndClone(t *testing.T) 
 	if err != nil {
 		t.Fatal("failed to create Git client")
 	}
-	repositoryURL := strings.TrimSuffix(httpsServer.URL, "/") + "/team/private.git"
+	repositoryURL := strings.TrimSuffix(httpsServer.URL, "/") + "/team/private"
 	probe, err := client.Probe(context.Background(), ProbeRequest{URL: repositoryURL, Ref: "main"})
 	if err != nil {
 		var operationError *OperationError
@@ -322,6 +322,9 @@ func TestHTTPSAuthenticationFailureFallsBackToSSHForProbeAndClone(t *testing.T) 
 	}
 	if probe.ResolvedCommit == "" {
 		t.Fatal("fallback probe did not resolve the expected branch")
+	}
+	if !strings.HasSuffix(probe.Repository.URL, "/team/private.git") {
+		t.Fatalf("SSH fallback omitted suffix retry: %s", probe.Repository.URL)
 	}
 
 	destination := filepath.Join(t.TempDir(), "checkout")

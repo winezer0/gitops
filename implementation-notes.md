@@ -109,3 +109,26 @@
 ### v0.0.14 release
 
 - Publish the verified SSH repository diagnostic and session lifecycle fixes as v0.0.14 after user authorization. Full normal and race tests passed on the final source revision. TanSpec adoption is a separate step; its formal dependency is not modified by this release.
+## Windows partial checkout (2026-12-16)
+
+- Root cause: repository filenames containing question marks or colons cannot be checked out on Windows. Earlier SSH-stderr speculation was ruled out by unwrapping the original filesystem error. Invalid-name errors now have checkout-specific diagnostics.
+- CloneRequest.AllowPartialCheckout explicitly permits omission of Windows-incompatible paths. CloneResult.Incomplete and SkippedPaths expose the incomplete source; a diagnostic is emitted. Valid trees still use standard Git checkout. Partial exports remain dirty and cannot pass clean-checkout reuse validation; pinned revisions determine the exported tree and HEAD. Sparse paths and recursive submodules are unsupported in this mode. Other IO errors and unsupported symlink export remain fatal.
+- Verified deterministic invalid-path exports, normal clone and pinned-commit controls, clone cleanup and SSH regressions. Real repositories were cloned through the TanSpec adapter with 4 and 1 paths omitted. Full-suite and race tests were not run.
+
+## Safe underlying error feedback (2026-12-16)
+
+- Diagnostics now add bounded, UTF-8-safe details for typed filesystem, DNS, network, OS, and standard stream errors. Filesystem details retain the operation and affected paths; URL credentials and secret assignments are redacted, controls normalized, and arbitrary remote error text or HTTP bodies are withheld. Error causes remain available through Unwrap.
+- Local missing paths receive git_filesystem_failed instead of a misleading repository-not-found diagnosis. Checkout phase survives outer operation wrapping.
+- Verified strict Windows clone of the original failing SSH repository: git_checkout_path_unsupported, checkout phase, and the actual unsupported filename are returned. Targeted tests cover nested wrappers, missing paths, redaction, UTF-8 length bounds, stream truncation, clone cleanup and existing auth redaction.
+
+## Avoid misleading not_found errors (2026-12-16)
+
+- Root cause: the original classifier treated any text containing not found as repository absence and also classified missing local files as not_found. A second pass over OperationError used its category-only Error() string, losing the classified cause when generating diagnostics.
+- Removed text-based not_found inference. Repository absence now requires typed Git transport/local-repository/no-references evidence or an existing structured classification. Missing local files are internal filesystem failures with their existing path-specific diagnostic. Previously classified operation errors retain their kind and retryability when diagnostics are generated.
+- Targeted tests cover missing objects/references, unstructured repository text, local files, typed remote failures and wrapped categories, plus SSH, clone cleanup, suffix retry and TanSpec adapter regressions. The newly reported task itself was not replayed because its repository and underlying cause were not provided.
+
+## SSH repository suffix retry (2026-12-16)
+
+- Root cause: gitSuffixCandidate excluded SSH entirely, while cross-protocol fallback invoked the engine directly and bypassed suffix handling. SSH URL and SCP-style candidates now append .git once only after typed remote repository-not-found evidence. Existing suffixes, auth/host-key/network/deadline/local-file failures do not retry. Username, host, custom port, and path form are preserved.
+- Probe and clone share suffix orchestration with cross-protocol fallback. A successful retry carries the effective URL into the result and clone origin. Candidate preparation re-applies host and credential policy. HTTP(S) eligibility remains unchanged.
+- Deterministic SSH fixtures accept only a suffixed path and verify both probe and clone, materialized files, and origin validation. A separate HTTPS-to-SSH fallback control requires the suffix retry. Existing HTTP suffix, normal SSH, failure cleanup, and TanSpec adapter regressions pass. No full suite or race tests were run. The live Ad/muses repository remains unverified because both SSH paths were rejected for the current local identity; live HTTP without suffix returned 500, while the suffixed path reached authentication.

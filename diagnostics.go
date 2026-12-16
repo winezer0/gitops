@@ -3,12 +3,22 @@ package gitops
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"net/http"
+	"os"
+	"runtime"
+	"syscall"
 	"time"
+	"unicode/utf8"
 
 	gitTransport "github.com/go-git/go-git/v5/plumbing/transport"
 	gitHTTP "github.com/go-git/go-git/v5/plumbing/transport/http"
 )
+
+func windowsCheckoutPathError(err error) bool {
+	var pathError *fs.PathError
+	return runtime.GOOS == "windows" && errors.As(err, &pathError) && errors.Is(pathError.Err, syscall.Errno(123))
+}
 
 func successDiagnostic(repository Repository, ref string, timeout, duration time.Duration) Diagnostic {
 	return Diagnostic{
@@ -22,7 +32,7 @@ func diagnosticForError(err error, phase string, repository Repository, ref stri
 	if errors.As(err, &operation) && operation.Diagnostic != nil {
 		diagnostic := *operation.Diagnostic
 		isFallbackDiagnostic := diagnostic.Code == "git_transport_fallback_failed"
-		if !isFallbackDiagnostic {
+		if !isFallbackDiagnostic && diagnostic.Phase != "checkout" {
 			diagnostic.Phase = phase
 			diagnostic.Transport = repository.Transport
 		}
@@ -40,6 +50,17 @@ func diagnosticForError(err error, phase string, repository Repository, ref stri
 		Host:           limitedDiagnosticText(repository.Host, 255), Ref: limitedDiagnosticText(ref, 256), Transport: repository.Transport, Duration: duration, Timeout: timeout, Retryable: retryable,
 	}
 	switch {
+	case windowsCheckoutPathError(err):
+		diagnostic.Code = "git_checkout_path_unsupported"
+		diagnostic.Phase = "checkout"
+		diagnostic.Message = "A repository path cannot be materialized on this Windows filesystem."
+		diagnostic.Recommendation = "Clone and scan on Linux, or rename repository files that use Windows-reserved names or characters."
+		diagnostic.Retryable = false
+	case filesystemError(err):
+		diagnostic.Code = filesystemFailureCode
+		diagnostic.Message = filesystemFailureMessage
+		diagnostic.Recommendation = filesystemFailureRecommendation
+		diagnostic.Retryable = false
 	case errors.Is(err, ErrInvalidURL):
 		diagnostic.Code, diagnostic.Phase = "invalid_repository_url", "url_validation"
 		diagnostic.Message = "Repository URL is invalid or uses an unsupported transport."
@@ -112,12 +133,24 @@ func diagnosticForError(err error, phase string, repository Repository, ref stri
 		diagnostic.Message = "The Git operation exceeded a configured resource limit."
 		diagnostic.Recommendation = "Reduce the checkout size or increase the configured resource limit."
 	}
+	if details := safeErrorDetails(err); details != "" {
+		diagnostic.Message += errorDetailPrefix + details
+	}
 	return diagnostic
+}
+
+func filesystemError(err error) bool {
+	var path *os.PathError
+	var link *os.LinkError
+	return errors.As(err, &path) || errors.As(err, &link)
 }
 
 func limitedDiagnosticText(value string, maximum int) string {
 	if len(value) <= maximum {
 		return value
+	}
+	for maximum > 0 && !utf8.RuneStart(value[maximum]) {
+		maximum--
 	}
 	return value[:maximum]
 }

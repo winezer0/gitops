@@ -24,7 +24,7 @@ func TestLocalErrorClassification(t *testing.T) {
 	}{
 		{"rename denied", &os.LinkError{Op: "rename", Old: "secret-source", New: "secret-destination", Err: os.ErrPermission}, ErrorInternal, false},
 		{"open denied", &os.PathError{Op: "open", Path: "secret-path", Err: os.ErrPermission}, ErrorInternal, false},
-		{"missing file", &os.PathError{Op: "open", Path: "secret-path", Err: os.ErrNotExist}, ErrorNotFound, false},
+		{"missing file", &os.PathError{Op: "open", Path: "secret-path", Err: os.ErrNotExist}, ErrorInternal, false},
 		{"network", &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("connection refused")}, ErrorNetwork, true},
 		{"HTTP", &url.Error{Op: "Get", URL: "https://example.invalid", Err: errors.New("transport failed")}, ErrorNetwork, true},
 	} {

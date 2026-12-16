@@ -58,24 +58,13 @@ func (client *Client) Probe(ctx context.Context, request ProbeRequest) (ProbeRes
 	if err != nil {
 		return client.probeFailure(ProbeResult{}, err, "network_setup", repository, request.Ref, timeout, started, request.OnEvent)
 	}
-	result, err := (goGitEngine{config: client.config}).Probe(ctx, repository, request, credential, timeout, proxyURL)
-	if candidate := gitSuffixCandidate(repository, err); candidate != "" && ctx.Err() == nil {
-		alternate, alternateCredential, prepareErr := client.prepare(ctx, candidate, request.Credential)
-		if prepareErr == nil {
-			alternateResult, alternateErr := (goGitEngine{config: client.config}).Probe(ctx, alternate, request, alternateCredential, timeout, proxyURL)
-			repository, credential, result, err = alternate, alternateCredential, alternateResult, alternateErr
-			if alternateErr == nil {
-				repository, credential, result, err = alternate, alternateCredential, alternateResult, nil
-				result.Diagnostic = &Diagnostic{Code: "git_repository_suffix_applied", Phase: "reference_lookup", Message: "Repository references were found after adding the .git suffix.", Recommendation: "Use the verified repository URL shown in this result.", Host: repository.Host, Transport: repository.Transport, Duration: time.Since(started), Timeout: timeout}
-			}
-		}
-	}
+	result, repository, credential, err := client.probeWithSuffix(ctx, repository, request, credential, proxyURL)
 	if err != nil {
 		if client.shouldFallbackSSH(repository, credential, err) && ctx.Err() == nil {
 			httpStatusCode := httpStatusCodeFromError(err)
 			sshRepository, sshCredential, fallbackErr := client.prepareSSHFallback(ctx, repository, request.Credential)
 			if fallbackErr == nil {
-				result, fallbackErr = (goGitEngine{config: client.config}).Probe(ctx, sshRepository, request, sshCredential, timeout, "")
+				result, sshRepository, sshCredential, fallbackErr = client.probeWithSuffix(ctx, sshRepository, request, sshCredential, "")
 			}
 			if fallbackErr != nil {
 				err = fallbackFailure(err, fallbackErr, repository, request.Ref, timeout, time.Since(started))
@@ -93,7 +82,7 @@ func (client *Client) Probe(ctx context.Context, request ProbeRequest) (ProbeRes
 				proxyURL, fallbackErr = client.proxy(ctx, httpsRepository.Transport)
 			}
 			if fallbackErr == nil {
-				result, fallbackErr = (goGitEngine{config: client.config}).Probe(ctx, httpsRepository, request, httpsCredential, timeout, proxyURL)
+				result, httpsRepository, httpsCredential, fallbackErr = client.probeWithSuffix(ctx, httpsRepository, request, httpsCredential, proxyURL)
 			}
 			if fallbackErr != nil {
 				err = httpsFallbackFailure(err, fallbackErr, repository, request.Ref, timeout, time.Since(started), TransportHTTPS)
@@ -209,21 +198,7 @@ func (client *Client) Clone(ctx context.Context, request CloneRequest) (cloneRes
 	go func() {
 		monitorResult <- monitorWorkspaceSize(monitorContext, staging, maxBytes, cancelClone)
 	}()
-	result, err := client.clone(cloneContext, repository, request, credential)
-	if candidate := gitSuffixCandidate(repository, err); candidate != "" && cloneContext.Err() == nil {
-		if clearErr := clearStagingDirectory(staging); clearErr == nil {
-			alternate, alternateCredential, prepareErr := client.prepare(cloneContext, candidate, request.Credential)
-			if prepareErr == nil {
-				alternateResult, alternateErr := client.clone(cloneContext, alternate, request, alternateCredential)
-				repository, credential, result, err = alternate, alternateCredential, alternateResult, alternateErr
-				if alternateErr == nil {
-					repository, credential, result, err = alternate, alternateCredential, alternateResult, nil
-				}
-			}
-		} else {
-			err = clearErr
-		}
-	}
+	result, repository, credential, err := client.cloneWithSuffix(cloneContext, repository, request, credential)
 	transportRepository, transportCredential := repository, credential
 	fallbackUsed := false
 	fallbackCredentialSource := ""
@@ -231,19 +206,16 @@ func (client *Client) Clone(ctx context.Context, request CloneRequest) (cloneRes
 		if clearErr := clearStagingDirectory(staging); clearErr != nil {
 			err = operationError(fmt.Errorf("prepare SSH retry workspace: %w", clearErr))
 		} else {
-			fallbackRepository, fallbackCredential, fallbackProxy := Repository{}, Credential{}, ""
+			fallbackRepository, fallbackCredential := Repository{}, Credential{}
 			fallbackErr := error(nil)
 			sshFallback := client.shouldFallbackSSH(repository, credential, err)
 			if sshFallback {
 				fallbackRepository, fallbackCredential, fallbackErr = client.prepareSSHFallback(cloneContext, repository, request.Credential)
 			} else {
 				fallbackRepository, fallbackCredential, fallbackErr = client.prepareHTTPSFallback(cloneContext, repository, request.Credential)
-				if fallbackErr == nil {
-					fallbackProxy, fallbackErr = client.proxy(cloneContext, fallbackRepository.Transport)
-				}
 			}
 			if fallbackErr == nil {
-				result, fallbackErr = (goGitEngine{config: client.config}).Clone(cloneContext, fallbackRepository, request, fallbackCredential, timeout, fallbackProxy)
+				result, fallbackRepository, fallbackCredential, fallbackErr = client.cloneWithSuffix(cloneContext, fallbackRepository, request, fallbackCredential)
 			}
 			if fallbackErr != nil {
 				if sshFallback {

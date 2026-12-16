@@ -229,7 +229,7 @@ func TestGoGitSSHProbeAndCloneUseInProcessTransport(t *testing.T) {
 	}
 }
 
-func serveGitUploadPackOverSSH(listener net.Listener, config *ssh.ServerConfig, repositoryPath string) {
+func serveGitUploadPackOverSSH(listener net.Listener, config *ssh.ServerConfig, repositoryPath string, allowedPaths ...string) {
 	for {
 		connection, err := listener.Accept()
 		if err != nil {
@@ -260,6 +260,11 @@ func serveGitUploadPackOverSSH(listener net.Listener, config *ssh.ServerConfig, 
 							return
 						}
 						_ = request.Reply(true, nil)
+						if len(allowedPaths) > 0 && payload.Command != "git-upload-pack "+quoteRemotePath(allowedPaths[0]) {
+							_, _ = channel.Stderr().Write([]byte("ERROR: Repository not found.\n"))
+							_, _ = channel.SendRequest("exit-status", false, ssh.Marshal(struct{ Status uint32 }{Status: 1}))
+							return
+						}
 						command := exec.Command("git", "upload-pack", repositoryPath)
 						command.Stdin = channel
 						command.Stdout = channel

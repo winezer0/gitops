@@ -2,6 +2,12 @@ package gitops
 
 import (
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/pem"
+	"errors"
+	"fmt"
+	"net"
 	"net/http"
 	"net/http/cgi"
 	"net/http/httptest"
@@ -11,6 +17,10 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
+
+	gitTransport "github.com/go-git/go-git/v5/plumbing/transport"
+	"golang.org/x/crypto/ssh"
 )
 
 func TestProbeAndCloneUseVerifiedGitSuffix(t *testing.T) {
@@ -67,6 +77,15 @@ func TestGitSuffixCandidateOnlyAfterRemoteReferenceFailure(t *testing.T) {
 		{"already suffixed", "http://git.example.test/group/repo.git", &OperationError{Kind: ErrorNotFound}, ""},
 		{"authentication failure", "http://git.example.test/group/repo", &OperationError{Kind: ErrorAuthentication}, ""},
 		{"SSH address", "ssh://git@git.example.test/group/repo", &OperationError{Kind: ErrorInternal}, ""},
+		{"SSH URL missing repository", "ssh://user@git.example.test:2222/group/repo", gitTransport.ErrRepositoryNotFound, "ssh://user@git.example.test:2222/group/repo.git"},
+		{"SSH SCP missing repository", "user@git.example.test:group/repo", gitTransport.ErrRepositoryNotFound, "user@git.example.test:group/repo.git"},
+		{"SSH already suffixed", "git@git.example.test:group/repo.git", gitTransport.ErrRepositoryNotFound, ""},
+		{"SSH host key", "git@git.example.test:group/repo", ErrSSHHostKeyChanged, ""},
+		{"SSH unknown host key", "git@git.example.test:group/repo", ErrSSHHostKeyNotTrusted, ""},
+		{"SSH authentication", "git@git.example.test:group/repo", gitTransport.ErrAuthenticationRequired, ""},
+		{"SSH missing local file", "git@git.example.test:group/repo", &os.PathError{Op: "open", Path: "key", Err: os.ErrNotExist}, ""},
+		{"SSH deadline", "git@git.example.test:group/repo", context.DeadlineExceeded, ""},
+		{"SSH unstructured not found", "git@git.example.test:group/repo", errors.New("object not found"), ""},
 		{"successful reference", "http://git.example.test/group/repo", nil, ""},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -78,6 +97,55 @@ func TestGitSuffixCandidateOnlyAfterRemoteReferenceFailure(t *testing.T) {
 				t.Fatalf("candidate = %q, want %q", got, test.want)
 			}
 		})
+	}
+}
+
+func TestSSHProbeAndCloneUseVerifiedGitSuffix(t *testing.T) {
+	bare := createBareFixture(t)
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	_, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signer, err := ssh.NewSignerFromKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	block, err := ssh.MarshalPrivateKey(key, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	credential := Credential{Username: "git", SSHPrivateKey: pem.EncodeToMemory(block)}
+	config := &ssh.ServerConfig{PublicKeyCallback: func(_ ssh.ConnMetadata, public ssh.PublicKey) (*ssh.Permissions, error) {
+		if string(public.Marshal()) != string(signer.PublicKey().Marshal()) {
+			return nil, errors.New("unexpected key")
+		}
+		return nil, nil
+	}}
+	config.AddHostKey(signer)
+	go serveGitUploadPackOverSSH(listener, config, bare, "/repo.git")
+	client, err := NewClient(Config{AllowedHosts: []string{listener.Addr().String()}, SSHHostKeyCallback: ssh.FixedHostKey(signer.PublicKey()), Timeout: 10 * time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	url := fmt.Sprintf("ssh://git@%s/repo", listener.Addr())
+	probe, err := client.Probe(context.Background(), ProbeRequest{URL: url, Ref: "main", Credential: &credential})
+	if err != nil || probe.Repository.URL != url+".git" || probe.Diagnostic.Code != "git_repository_suffix_applied" {
+		t.Fatalf("probe=%+v err=%v", probe, err)
+	}
+	clone, err := client.Clone(context.Background(), CloneRequest{URL: url, Ref: "main", Credential: &credential, Destination: filepath.Join(t.TempDir(), "checkout")})
+	if err != nil || clone.Repository.URL != url+".git" || clone.Commit != probe.ResolvedCommit {
+		t.Fatalf("clone=%+v err=%v", clone, err)
+	}
+	if _, err := os.Stat(filepath.Join(clone.Path, "README.md")); err != nil {
+		t.Fatal(err)
+	}
+	if valid, _, err := client.ValidateCheckout(clone.Path, url+".git", clone.Commit); err != nil || !valid {
+		t.Fatalf("origin or checkout invalid: %t %v", valid, err)
 	}
 }
 

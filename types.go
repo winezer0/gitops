@@ -184,17 +184,19 @@ type ProbeAttempt struct {
 }
 
 type CloneRequest struct {
-	URL             string
-	Ref             string
-	Commit          string
-	Credential      *Credential
-	Destination     string
-	Depth           int
-	Timeout         time.Duration
-	MaxBytes        int64
-	SparsePaths     []string
-	ReusePinned     bool
-	ReplaceExisting bool
+	// AllowPartialCheckout skips Windows-incompatible paths and reports them in CloneResult.
+	AllowPartialCheckout bool
+	URL                  string
+	Ref                  string
+	Commit               string
+	Credential           *Credential
+	Destination          string
+	Depth                int
+	Timeout              time.Duration
+	MaxBytes             int64
+	SparsePaths          []string
+	ReusePinned          bool
+	ReplaceExisting      bool
 	// RecurseSubmodules clones child repositories at the commits recorded by the parent.
 	RecurseSubmodules bool
 	OnProgress        func(ProgressEvent)
@@ -211,12 +213,14 @@ type ProgressEvent struct {
 }
 
 type CloneResult struct {
-	Repository  Repository
-	Commit      string
-	ResolvedRef string
-	Engine      string
-	Path        string
-	SizeBytes   int64
+	Incomplete   bool
+	SkippedPaths []string
+	Repository   Repository
+	Commit       string
+	ResolvedRef  string
+	Engine       string
+	Path         string
+	SizeBytes    int64
 }
 
 // Diagnostic contains safe, actionable information about a Git operation.

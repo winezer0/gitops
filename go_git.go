@@ -91,7 +91,7 @@ func (engine goGitEngine) Clone(ctx context.Context, repository Repository, requ
 	// A pinned commit can differ from the branch head selected by Clone. Avoid
 	// materializing that intermediate tree; the requested commit is checked out
 	// after it has been resolved below. Sparse clones also require deferred checkout.
-	noCheckout := commit != "" || len(request.SparsePaths) > 0
+	noCheckout := request.AllowPartialCheckout || commit != "" || len(request.SparsePaths) > 0
 	options := &git.CloneOptions{URL: remoteURL, Auth: auth, Depth: depth, NoCheckout: noCheckout, RecurseSubmodules: git.NoRecurseSubmodules, Tags: git.NoTags, SingleBranch: request.Ref != "" && !isCommit(request.Ref), ProxyOptions: proxy, CABundle: engine.config.CABundle}
 	if request.OnProgress != nil || request.OnEvent != nil {
 		options.Progress = &progressWriter{engine: engine.Name(), operation: "clone", callback: request.OnProgress, observer: request.OnEvent}
@@ -141,10 +141,12 @@ func (engine goGitEngine) Clone(ctx context.Context, repository Repository, requ
 			}
 		}
 		checkout := &git.CheckoutOptions{Hash: plumbing.NewHash(commit), Force: true, SparseCheckoutDirectories: request.SparsePaths}
-		if err := worktree.Checkout(checkout); err != nil {
-			return CloneResult{}, err
+		if !request.AllowPartialCheckout {
+			if err := worktree.Checkout(checkout); err != nil {
+				return CloneResult{}, err
+			}
 		}
-	} else if len(request.SparsePaths) > 0 {
+	} else if len(request.SparsePaths) > 0 && !request.AllowPartialCheckout {
 		head, err := cloned.Head()
 		if err != nil {
 			return CloneResult{}, err
@@ -172,7 +174,18 @@ func (engine goGitEngine) Clone(ctx context.Context, repository Repository, requ
 	if resolvedRef == "" {
 		resolvedRef = "HEAD"
 	}
-	return CloneResult{Repository: repository, Commit: head.Hash().String(), Engine: engine.Name(), Path: request.Destination, ResolvedRef: resolvedRef}, nil
+	result := CloneResult{Repository: repository, Commit: head.Hash().String(), Engine: engine.Name(), Path: request.Destination, ResolvedRef: resolvedRef}
+	if request.AllowPartialCheckout {
+		if commit != "" {
+			result.Commit = commit
+		}
+		result.SkippedPaths, err = materializePartialCheckout(ctx, cloned, result.Commit, request)
+		if err != nil {
+			return CloneResult{}, err
+		}
+		result.Incomplete = len(result.SkippedPaths) > 0
+	}
+	return result, nil
 }
 
 func (goGitEngine) Checkout(ctx context.Context, request CheckoutRequest) (CheckoutResult, error) {

@@ -8,6 +8,8 @@ import (
 	"net/url"
 	"os"
 	"strings"
+
+	gitTransport "github.com/go-git/go-git/v5/plumbing/transport"
 )
 
 func operationError(err error) error {
@@ -61,6 +63,8 @@ func classifyError(err error) (ErrorKind, bool) {
 		return ErrorNotFound, false
 	case errors.Is(err, ErrNoReferences):
 		return ErrorNotFound, false
+	case errors.Is(err, gitTransport.ErrRepositoryNotFound):
+		return ErrorNotFound, false
 	case errors.Is(err, ErrHostNotAllowed):
 		return ErrorHostDenied, false
 	case errors.Is(err, ErrCredentialNotConfigured):
@@ -90,9 +94,6 @@ func classifyError(err error) (ErrorKind, bool) {
 	var pathError *os.PathError
 	var linkError *os.LinkError
 	if errors.As(err, &pathError) || errors.As(err, &linkError) {
-		if errors.Is(err, os.ErrNotExist) {
-			return ErrorNotFound, false
-		}
 		return ErrorInternal, false
 	}
 	var networkError net.Error
@@ -101,12 +102,14 @@ func classifyError(err error) (ErrorKind, bool) {
 	if errors.As(err, &networkError) || errors.As(err, &urlError) || errors.As(err, &certificateError) {
 		return ErrorNetwork, true
 	}
+	var classified *OperationError
+	if errors.As(err, &classified) {
+		return classified.Kind, classified.Retryable
+	}
 	message := strings.ToLower(err.Error())
 	switch {
 	case isAuthenticationMessage(message):
 		return ErrorAuthentication, false
-	case strings.Contains(message, "repository not found"), strings.Contains(message, "remote not found"), strings.Contains(message, "not found"):
-		return ErrorNotFound, false
 	case strings.Contains(message, "could not resolve"), strings.Contains(message, "connection refused"), strings.Contains(message, "network is unreachable"), strings.Contains(message, "tls"):
 		return ErrorNetwork, true
 	default:

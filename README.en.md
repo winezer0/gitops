@@ -12,6 +12,8 @@ For a repository address without a scheme, `ParseURL` assumes HTTPS. `Client.Pro
 
 When HTTP(S) reference lookup fails for a path without `.git`, GitOps checks the `.git` candidate once. A successful probe returns the effective URL in `ProbeResult.Repository.URL`; clone uses that candidate as its remote. Authentication, host validation, and timeout failures do not trigger this retry.
 
+SSH URLs and SCP-style addresses also retry once with `.git` when the remote explicitly reports that the repository is unavailable. This applies to direct access, protocol discovery, and protocol fallback. The original username, host, port, and path form are preserved. SSH authentication, host-key, network, timeout, and local filesystem failures do not trigger suffix retries.
+
 GitOps provides the following operations:
 
 - `ParseURL`: parses and validates repository URLs.
