@@ -15,6 +15,9 @@ import (
 
 // NewClient validates configuration and creates a Git operation client.
 func NewClient(config Config) (*Client, error) {
+	if err := validateCredentialScopes(config); err != nil {
+		return nil, err
+	}
 	if config.ProbeTimeout < 0 {
 		return nil, fmt.Errorf("probe timeout must not be negative")
 	}
@@ -35,6 +38,9 @@ func NewClient(config Config) (*Client, error) {
 
 // Probe reads a repository's advertised references and resolves an optional ref.
 func (client *Client) Probe(ctx context.Context, request ProbeRequest) (ProbeResult, error) {
+	if request.Credential == nil && client.hasCredentialScopes() && request.Timeout >= 0 {
+		return client.probeConfigured(ctx, request)
+	}
 	if client.config.ProbeTransportsFor != nil && isShorthandHTTPURL(request.URL) {
 		return client.probeConcurrent(ctx, request)
 	}
@@ -62,7 +68,7 @@ func (client *Client) Probe(ctx context.Context, request ProbeRequest) (ProbeRes
 	if err != nil {
 		if client.shouldFallbackSSH(repository, credential, err) && ctx.Err() == nil {
 			httpStatusCode := httpStatusCodeFromError(err)
-			sshRepository, sshCredential, fallbackErr := client.prepareSSHFallback(ctx, repository, request.Credential)
+			sshRepository, sshCredential, fallbackErr := client.prepareSSHFallback(ctx, repository, credential, request.Credential)
 			if fallbackErr == nil {
 				result, sshRepository, sshCredential, fallbackErr = client.probeWithSuffix(ctx, sshRepository, request, sshCredential, "")
 			}
@@ -109,6 +115,9 @@ func (client *Client) Probe(ctx context.Context, request ProbeRequest) (ProbeRes
 
 // Clone creates a working copy and checks out the requested branch, tag, or commit.
 func (client *Client) Clone(ctx context.Context, request CloneRequest) (cloneResult CloneResult, returnErr error) {
+	if request.Credential == nil && client.hasCredentialScopes() && request.Timeout >= 0 {
+		return client.cloneConfigured(ctx, request)
+	}
 	started := time.Now()
 	var repository Repository
 	defer func() {
@@ -210,7 +219,7 @@ func (client *Client) Clone(ctx context.Context, request CloneRequest) (cloneRes
 			fallbackErr := error(nil)
 			sshFallback := client.shouldFallbackSSH(repository, credential, err)
 			if sshFallback {
-				fallbackRepository, fallbackCredential, fallbackErr = client.prepareSSHFallback(cloneContext, repository, request.Credential)
+				fallbackRepository, fallbackCredential, fallbackErr = client.prepareSSHFallback(cloneContext, repository, credential, request.Credential)
 			} else {
 				fallbackRepository, fallbackCredential, fallbackErr = client.prepareHTTPSFallback(cloneContext, repository, request.Credential)
 			}
@@ -366,7 +375,45 @@ func (client *Client) prepare(ctx context.Context, raw string, explicit ...*Cred
 			return Repository{}, Credential{}, err
 		}
 	}
-	if repository.Transport == "ssh" && client.config.DiscoverSSHKeys {
+
+	var credential Credential
+	explicitProvided := len(explicit) > 0 && explicit[0] != nil
+	if explicitProvided {
+		credential = *explicit[0]
+		if !credentialHasSecret(credential) {
+			return Repository{}, Credential{}, ErrCredentialNotConfigured
+		}
+	} else if client.config.CredentialForRepository != nil {
+		credential, err = client.resolveCredential(repository)
+		if errors.Is(err, ErrCredentialNotConfigured) {
+			credential = Credential{}
+			err = nil
+		}
+	}
+	if err == nil {
+		err = validateHTTPTransport(credential)
+	}
+	if err == nil && isShorthandHTTPURL(raw) {
+		if scheme := preferredHTTPTransport(credential); scheme != repository.Transport {
+			repository, err = ParseURL(scheme + "://" + strings.TrimSpace(raw))
+			if err == nil && !explicitProvided && client.config.CredentialForRepository != nil {
+				credential, err = client.resolveCredential(repository)
+				if errors.Is(err, ErrCredentialNotConfigured) {
+					credential, err = Credential{}, nil
+				}
+				if err == nil {
+					err = validateHTTPTransport(credential)
+				}
+			}
+		}
+	}
+	if !explicitProvided && err == nil && !credentialHasSecret(credential) && repository.Transport == "ssh" && !client.config.DiscoverSSHKeys {
+		return Repository{}, Credential{}, ErrCredentialNotConfigured
+	}
+	if err != nil {
+		return repository, credential, err
+	}
+	if repository.Transport == "ssh" && client.config.DiscoverSSHKeys && !credentialHasSecret(credential) {
 		discovered, err := discoverSSHConfig(repository, client.config)
 		if err != nil {
 			return Repository{}, Credential{}, err
@@ -404,40 +451,6 @@ func (client *Client) prepare(ctx context.Context, raw string, explicit ...*Cred
 				}
 			}
 		}
-	}
-	var credential Credential
-	explicitProvided := len(explicit) > 0 && explicit[0] != nil
-	if explicitProvided {
-		credential = *explicit[0]
-		if !credentialHasSecret(credential) {
-			return Repository{}, Credential{}, ErrCredentialNotConfigured
-		}
-	} else if client.config.CredentialForRepository != nil {
-		credential, err = client.config.CredentialForRepository(repository)
-		if errors.Is(err, ErrCredentialNotConfigured) {
-			credential = Credential{}
-			err = nil
-		}
-	}
-	if err == nil {
-		err = validateHTTPTransport(credential)
-	}
-	if err == nil && isShorthandHTTPURL(raw) {
-		if scheme := preferredHTTPTransport(credential); scheme != repository.Transport {
-			repository, err = ParseURL(scheme + "://" + strings.TrimSpace(raw))
-			if err == nil && !explicitProvided && client.config.CredentialForRepository != nil {
-				credential, err = client.config.CredentialForRepository(repository)
-				if errors.Is(err, ErrCredentialNotConfigured) {
-					credential, err = Credential{}, nil
-				}
-				if err == nil {
-					err = validateHTTPTransport(credential)
-				}
-			}
-		}
-	}
-	if !explicitProvided && err == nil && !credentialHasSecret(credential) && repository.Transport == "ssh" && !client.config.DiscoverSSHKeys {
-		return Repository{}, Credential{}, ErrCredentialNotConfigured
 	}
 	return repository, credential, err
 }

@@ -89,10 +89,15 @@ const (
 )
 
 type Config struct {
-	AllowedHosts    []string
-	Timeout         time.Duration
-	MaxCloneBytes   int64
-	DestinationRoot string
+	// CredentialsByHost contains protocol-specific identities, tried before defaults.
+	CredentialsByHost map[string]ProtocolCredentials
+	// DefaultCredentials are tried after host identities. Local discovery is used
+	// only when no configured identity exists for the host and defaults.
+	DefaultCredentials ProtocolCredentials
+	AllowedHosts       []string
+	Timeout            time.Duration
+	MaxCloneBytes      int64
+	DestinationRoot    string
 	// FallbackGitTransportOnAuthFailure enables switching between HTTP(S) and SSH after authentication failures when alternate credentials are available.
 	FallbackGitTransportOnAuthFailure bool
 	ValidateHost                      func(context.Context, string) error
@@ -126,8 +131,12 @@ type Config struct {
 	ProbeTimeout time.Duration
 }
 
+// ProtocolCredentials maps http, https, or ssh to a configured identity.
+type ProtocolCredentials map[string]Credential
+
 type Client struct {
-	config Config
+	config          Config
+	credentialOwner *Client
 }
 
 type Repository struct {

@@ -37,13 +37,15 @@ type submoduleCloneState struct {
 }
 
 func (client *Client) cloneSubmodules(ctx context.Context, request CloneRequest, repository Repository, credential Credential, destination string) error {
+	if client.credentialOwner != nil {
+		client = client.credentialOwner
+	}
 	state := submoduleCloneState{
-		client:          client,
-		ctx:             ctx,
-		depth:           request.Depth,
-		onProgress:      request.OnProgress,
-		onEvent:         request.OnEvent,
-		cloneRepository: client.clone,
+		client:     client,
+		ctx:        ctx,
+		depth:      request.Depth,
+		onProgress: request.OnProgress,
+		onEvent:    request.OnEvent,
 	}
 	return state.clone(repository, credential, destination, 0)
 }
@@ -67,26 +69,14 @@ func (state *submoduleCloneState) clone(repository Repository, credential Creden
 		if err != nil {
 			return fmt.Errorf("prepare Git submodule path: %w", err)
 		}
-		childRepository, childCredential, err := state.client.prepare(state.ctx, checkout.URL)
-		if err != nil {
-			return fmt.Errorf("validate Git submodule repository: %w", err)
-		}
-		request := CloneRequest{
-			URL:         childRepository.URL,
-			Commit:      checkout.Commit,
-			Destination: childPath,
-			Depth:       state.depth,
-			OnProgress:  state.onProgress,
-			OnEvent:     state.onEvent,
-		}
-		result, err := state.cloneRepository(state.ctx, childRepository, request, childCredential)
+		result, err := state.cloneChild(checkout, childPath)
 		if err != nil {
 			return fmt.Errorf("clone Git submodule %q: %w", checkout.Path, err)
 		}
 		if !strings.EqualFold(result.Commit, checkout.Commit) {
 			return fmt.Errorf("Git submodule %q: %w", checkout.Path, ErrInvalidReference)
 		}
-		if err := state.clone(childRepository, childCredential, childPath, nesting+1); err != nil {
+		if err := state.clone(result.Repository, Credential{}, childPath, nesting+1); err != nil {
 			return fmt.Errorf("clone nested Git submodule %q: %w", checkout.Path, err)
 		}
 	}
@@ -334,4 +324,27 @@ func submoduleDestination(parentPath, modulePath string) (string, error) {
 		}
 	}
 	return destination, nil
+}
+
+func (state *submoduleCloneState) cloneChild(checkout submoduleCheckout, destination string) (CloneResult, error) {
+	run := func(ctx context.Context, inner *Client, candidate CredentialAttempt) (CloneResult, error) {
+		repository, credential, err := inner.prepare(ctx, candidate.URL, candidate.Credential)
+		if err != nil {
+			return CloneResult{}, fmt.Errorf("validate Git submodule repository: %w", err)
+		}
+		request := CloneRequest{URL: repository.URL, Commit: checkout.Commit, Destination: destination, Depth: state.depth, OnProgress: state.onProgress, OnEvent: state.onEvent, Credential: &credential}
+		if state.cloneRepository == nil {
+			return inner.Clone(ctx, request)
+		}
+		result, err := state.cloneRepository(ctx, repository, request, credential)
+		if result.Repository.URL == "" {
+			result.Repository = repository
+		}
+		return result, err
+	}
+	if state.client.hasCredentialScopes() {
+		result, _, err := executeCredentialPlan(state.ctx, credentialExecution{Client: state.client, URL: checkout.URL, Timeout: state.client.config.Timeout, OnEvent: state.onEvent}, run)
+		return result, err
+	}
+	return run(state.ctx, state.client, CredentialAttempt{URL: checkout.URL})
 }

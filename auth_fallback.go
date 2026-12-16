@@ -19,11 +19,11 @@ const (
 )
 
 func (client *Client) shouldFallbackSSH(repository Repository, credential Credential, err error) bool {
-	hasSSHCredential := len(credential.SSHPrivateKey) > 0 || credential.SSHPrivateKeyPath != "" || client.config.DiscoverSSHKeys
+	hasSSHCredential := len(credential.SSHPrivateKey) > 0 || credential.SSHPrivateKeyPath != "" || client.config.DiscoverSSHKeys && !credentialHasSecret(credential)
 	return client.config.FallbackGitTransportOnAuthFailure && (repository.Transport == TransportHTTP || repository.Transport == TransportHTTPS) && hasSSHCredential && errorKind(err) == ErrorAuthentication
 }
 
-func (client *Client) prepareSSHFallback(ctx context.Context, repository Repository, explicit ...*Credential) (Repository, Credential, error) {
+func (client *Client) prepareSSHFallback(ctx context.Context, repository Repository, sourceCredential Credential, explicit ...*Credential) (Repository, Credential, error) {
 	sshURL, err := sshFallbackURL(repository)
 	if err != nil {
 		return Repository{}, Credential{}, err
@@ -36,6 +36,9 @@ func (client *Client) prepareSSHFallback(ctx context.Context, repository Reposit
 		return client.prepare(ctx, sshURL, &credential)
 	}
 	fallbackClient := &Client{config: client.config}
+	if credentialHasSecret(sourceCredential) {
+		fallbackClient.config.DiscoverSSHKeys = false
+	}
 	if resolve := client.config.CredentialForRepository; resolve != nil {
 		fallbackClient.config.CredentialForRepository = func(repository Repository) (Credential, error) {
 			credential, err := resolve(repository)

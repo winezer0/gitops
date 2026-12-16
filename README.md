@@ -73,13 +73,40 @@ fmt.Printf("resolved commit: %s\n", result.ResolvedCommit)
 
 ## 凭证和安全
 
-凭证按以下顺序解析：请求显式凭证、基于规范化传输协议/主机/端口/路径的 `CredentialForRepository`。主机凭证测试通过 `CredentialTestRequest.Credential` 显式传入凭证。仓库回调应只返回对应仓库范围的凭证。HTTP 和 HTTPS 仓库使用用户名和 Token/密码；SSH 凭证可使用私钥字节或私钥文件路径，并可提供解密口令。
+`Probe` 和 `Clone` 由 GitOps 统一按以下顺序选择凭证：
+
+1. 请求显式传入的 `Credential` 优先于配置和本地 SSH 发现。
+2. `Config.CredentialsByHost` 优先于 `Config.DefaultCredentials`；精确的主机和端口配置优先于仅主机名配置。每个范围内先尝试 URL 对应协议，再尝试已配置的 HTTPS、SSH；无协议地址还可使用显式配置的 HTTP 凭证。同协议的相同凭证只尝试一次。
+3. 仅在没有适用的主机或默认凭证时，才使用 `CredentialForRepository`，随后才允许已启用的本地 SSH 发现（`DiscoverSSHKeys`）或匿名访问。已有配置凭证时不读取本地 SSH 配置和私钥；配置凭证尝试失败也不会回退到本地 SSH。
+
+配置尝试共用一次请求超时。认证、缺少凭证、远端仓库不存在错误可继续下一项配置；网络、TLS、本地文件、引用、取消、超时和主机密钥错误立即停止。切换协议保留仓库路径，自定义端口必须提供对应协议的明确 URL；显式 HTTPS/SSH 地址不会降级到 HTTP。
+
+```go
+client, err := gitops.NewClient(gitops.Config{
+    CredentialsByHost: map[string]gitops.ProtocolCredentials{
+        "git.example.com": {
+            gitops.TransportHTTPS: {Username: "reader", Token: token},
+            gitops.TransportSSH:   {SSHPrivateKeyPath: configuredKeyPath},
+        },
+    },
+    DefaultCredentials: gitops.ProtocolCredentials{
+        gitops.TransportSSH: {SSHPrivateKeyPath: defaultKeyPath},
+    },
+    DiscoverSSHKeys: true, // 仅在没有适用配置凭证时使用。
+})
+```
+
+`PlanCredentials` 返回有序的 URL、协议、来源和凭证，不读取本地 SSH 文件；返回值含敏感信息，不应直接记录。`OnEvent` 提供凭证尝试、失败和成功事件，`ProbeResult.Attempts` 包含已尝试的配置路径。递归子模块按自己的主机选择凭证，并受整个工作区的超时约束。TanSpec 仅传入配置并消费结果，不再维护另一套选择规则。
+
+主机凭证测试通过 `CredentialTestRequest.Credential` 显式传入凭证。仓库回调应只返回对应仓库范围的凭证。HTTP 和 HTTPS 仓库使用用户名和 Token/密码；SSH 凭证可使用私钥字节或私钥文件路径，并可提供解密口令。
 
 Go 引擎默认验证 HTTPS 证书，并要求显式配置 SSH 主机密钥信任来源，例如 `known_hosts` 文件或应用回调。本机 SSH 配置和密钥发现通过 `DiscoverSSHKeys` 显式启用。不要将密钥或令牌放进仓库 URL。
 
 应用可设置 `SSHTrustOnFirstUseFile` 为持久化 `known_hosts` 路径，自动记录首次遇到的主机密钥。后续连接会重新读取该文件并拒绝已记录主机的密钥变化；记录失败时连接也会失败。不设置时仍使用原有严格校验。服务部署时应让该文件所在目录持久化，并限制其他用户的写入权限。
 
 需要在 HTTP(S) 与 SSH 认证失败后尝试备用传输时，可启用 `FallbackGitTransportOnAuthFailure`。GitOps 先尝试原地址；符合回退条件时，HTTP(S) 可尝试 SSH，SSH 可尝试 HTTPS。原 HTTP(S) 端口不会沿用到 SSH。网络、TLS、仓库不存在或引用错误不会触发回退；HTTPS 不会自动降级到 HTTP。HTTP 地址必须显式填写 `http://`，无协议地址由集成方决定如何补全。HTTP 会明文传输仓库内容和配置的凭证，请只用于可信网络中的仓库。
+
+????/???????????????????????????? HTTP(S) ?????????? SSH ??????? HTTP ???
 
 `AllowedHosts` 中只写主机名时，允许该主机使用自定义端口；写入主机名和端口时，只允许该端口。服务端应用应同时配置 `AllowedHosts` 和 `ValidateHost`，以便在访问仓库、服务商 API 和子模块前应用 DNS 与 SSRF 安全策略。
 

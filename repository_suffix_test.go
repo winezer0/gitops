@@ -147,6 +147,37 @@ func TestSSHProbeAndCloneUseVerifiedGitSuffix(t *testing.T) {
 	if valid, _, err := client.ValidateCheckout(clone.Path, url+".git", clone.Commit); err != nil || !valid {
 		t.Fatalf("origin or checkout invalid: %t %v", valid, err)
 	}
+	for _, mode := range []string{"host", "explicit", "resolver"} {
+		t.Run("configured_before_local_"+mode, func(t *testing.T) {
+			blocked := filepath.Join(t.TempDir(), "not-a-directory")
+			if err := os.WriteFile(blocked, []byte("not an SSH configuration directory"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			configuration := Config{AllowedHosts: []string{listener.Addr().String()}, SSHHostKeyCallback: ssh.FixedHostKey(signer.PublicKey()), DiscoverSSHKeys: true, SSHConfigDir: blocked, Timeout: 10 * time.Second}
+			var explicit *Credential
+			switch mode {
+			case "host":
+				configuration.CredentialsByHost = map[string]ProtocolCredentials{listener.Addr().String(): {TransportSSH: credential}}
+			case "explicit":
+				configuration.DefaultCredentials = ProtocolCredentials{TransportSSH: {SSHPrivateKey: []byte("invalid key")}}
+				explicit = &credential
+			case "resolver":
+				configuration.CredentialForRepository = func(Repository) (Credential, error) { return credential, nil }
+			}
+			configured, err := NewClient(configuration)
+			if err != nil {
+				t.Fatal(err)
+			}
+			checked, err := configured.Probe(context.Background(), ProbeRequest{URL: url, Ref: "main", Credential: explicit})
+			if err != nil || checked.ResolvedCommit != probe.ResolvedCommit {
+				t.Fatalf("configured identity lost to local config: %+v %v", checked, err)
+			}
+			cloned, err := configured.Clone(context.Background(), CloneRequest{URL: url, Ref: "main", Credential: explicit, Destination: filepath.Join(t.TempDir(), "checkout")})
+			if err != nil || cloned.Commit != probe.ResolvedCommit {
+				t.Fatalf("configured clone lost to local config: %+v %v", cloned, err)
+			}
+		})
+	}
 }
 
 func TestProbeTriesGitSuffixAfterHTTPServerFailure(t *testing.T) {

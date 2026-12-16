@@ -73,13 +73,40 @@ fmt.Printf("resolved commit: %s\n", result.ResolvedCommit)
 
 ## Credentials and security
 
-Credentials are resolved in this order: the request's explicit credential, then `CredentialForRepository` using the normalized transport, host, port, and path. Host credential tests receive an explicit `CredentialTestRequest.Credential`. Repository callbacks should return credentials only for the requested repository scope. HTTP and HTTPS repositories use a username and token/password. SSH credentials can use private-key bytes or a private-key path, with an optional passphrase.
+`Probe` and `Clone` resolve credentials in this order:
+
+1. A request's explicit `Credential` overrides configuration and local SSH discovery.
+2. `Config.CredentialsByHost` precedes `Config.DefaultCredentials`; an exact host:port entry precedes a bare-host entry. Each scope tries the URL protocol first, then configured HTTPS and SSH identities. Scheme-less addresses may also use explicitly configured HTTP credentials. Identical credentials are deduplicated within the same protocol.
+3. Only when no applicable host/default identity exists does GitOps use `CredentialForRepository`, then opt-in local SSH discovery (`DiscoverSSHKeys`) or anonymous access. Configured identities prevent reading local SSH configuration and keys. Failed configured identities never fall through to local SSH.
+
+Configured attempts share one deadline. Authentication, missing-credential, and remote repository-not-found failures may try the next configured identity. Network, TLS, local filesystem, reference, cancellation, timeout, and host-key failures stop the plan. Protocol conversion preserves the repository path; custom ports require an explicit matching protocol URL. Explicit HTTPS/SSH URLs never downgrade to HTTP.
+
+```go
+client, err := gitops.NewClient(gitops.Config{
+    CredentialsByHost: map[string]gitops.ProtocolCredentials{
+        "git.example.com": {
+            gitops.TransportHTTPS: {Username: "reader", Token: token},
+            gitops.TransportSSH:   {SSHPrivateKeyPath: configuredKeyPath},
+        },
+    },
+    DefaultCredentials: gitops.ProtocolCredentials{
+        gitops.TransportSSH: {SSHPrivateKeyPath: defaultKeyPath},
+    },
+    DiscoverSSHKeys: true, // Used only when no configured identity applies.
+})
+```
+
+`PlanCredentials` exposes ordered URLs, protocols, sources, and credentials without reading local SSH files; treat its return value as secret data. `OnEvent` reports credential attempts, failures, and success. `ProbeResult.Attempts` includes attempted configured routes. Recursive submodules resolve their own host identities under the workspace deadline. TanSpec supplies configuration and consumes results; credential selection belongs to GitOps.
+
+Host credential tests receive an explicit `CredentialTestRequest.Credential`. Repository callbacks should return credentials only for the requested repository scope. HTTP and HTTPS repositories use a username and token/password. SSH credentials can use private-key bytes or a private-key path, with an optional passphrase.
 
 The Go engine verifies HTTPS certificates by default and requires an explicit SSH host-key trust source, such as configured `known_hosts` files or an application callback. Local SSH config and key discovery are opt-in through `DiscoverSSHKeys`. Do not put keys or tokens in repository URLs.
 
 Applications can set `SSHTrustOnFirstUseFile` to a persistent `known_hosts` path to record a host key on first contact. Later connections reload this file and reject changed keys; the connection also fails if the key cannot be saved. With this option unset, strict verification remains in effect. Keep the directory persistent and restrict write access to the service account.
 
 To retry an alternate Git transport after authentication failure, enable `FallbackGitTransportOnAuthFailure`. GitOps tries the original URL first; eligible HTTP(S) failures can fall back to SSH, and eligible SSH failures can fall back to HTTPS. The original HTTP(S) port is not reused for SSH. Network, TLS, missing-repository, and invalid-reference failures do not trigger fallback; HTTPS never downgrades automatically to HTTP. HTTP URLs must explicitly use `http://`. HTTP transmits repository contents and configured credentials without encryption, so use it only for repositories on trusted networks.
+
+Scoped host/default credentials use the ordered plan above instead of legacy protocol fallback. Legacy HTTP(S) authentication failures cannot replace a configured HTTP identity with local SSH.
 
 A hostname-only entry in `AllowedHosts` permits custom ports on that host. An entry that includes a port restricts access to that port. Server applications should configure both `AllowedHosts` and `ValidateHost` to apply DNS and SSRF policies before repository, provider API, and submodule requests.
 

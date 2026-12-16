@@ -265,7 +265,7 @@ func authMethod(repository Repository, credential Credential, config Config, tim
 		return nil, fmt.Errorf("SSH private key bytes and path are mutually exclusive")
 	}
 	var discovered discoveredSSHConfig
-	if config.DiscoverSSHKeys {
+	if config.DiscoverSSHKeys && !credentialHasSecret(credential) {
 		var err error
 		discovered, err = discoverSSHConfig(repository, config)
 		if err != nil {
@@ -342,7 +342,7 @@ func goGitRemoteURL(repository Repository, config Config, credential Credential)
 		return repository.URL, nil
 	}
 	var discovered discoveredSSHConfig
-	if config.DiscoverSSHKeys {
+	if config.DiscoverSSHKeys && !credentialHasSecret(credential) {
 		var err error
 		discovered, err = discoverSSHConfig(repository, config)
 		if err != nil {

@@ -56,11 +56,6 @@ func diagnosticForError(err error, phase string, repository Repository, ref stri
 		diagnostic.Message = "A repository path cannot be materialized on this Windows filesystem."
 		diagnostic.Recommendation = "Clone and scan on Linux, or rename repository files that use Windows-reserved names or characters."
 		diagnostic.Retryable = false
-	case filesystemError(err):
-		diagnostic.Code = filesystemFailureCode
-		diagnostic.Message = filesystemFailureMessage
-		diagnostic.Recommendation = filesystemFailureRecommendation
-		diagnostic.Retryable = false
 	case errors.Is(err, ErrInvalidURL):
 		diagnostic.Code, diagnostic.Phase = "invalid_repository_url", "url_validation"
 		diagnostic.Message = "Repository URL is invalid or uses an unsupported transport."
@@ -111,6 +106,11 @@ func diagnosticForError(err error, phase string, repository Repository, ref stri
 		diagnostic.Code, diagnostic.Phase = "git_ssh_host_key_store_failed", "host_key_validation"
 		diagnostic.Message = "The SSH host key could not be saved."
 		diagnostic.Recommendation = "Check that the configured trust directory is writable and has available space."
+	case filesystemError(err):
+		diagnostic.Code = filesystemFailureCode
+		diagnostic.Message = filesystemFailureMessage
+		diagnostic.Recommendation = filesystemFailureRecommendation
+		diagnostic.Retryable = false
 	case kind == ErrorAuthentication:
 		diagnostic.Code, diagnostic.Phase = "credential_rejected", "authentication"
 		diagnostic.Message = "Repository credentials were rejected or do not grant read access."

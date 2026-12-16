@@ -114,7 +114,7 @@ func TestShouldFallbackUsesAlternateCredentialsOnlyAfterAuthenticationFailure(t 
 		{name: "HTTP network errors do not fallback", repository: Repository{Transport: "http"}, err: networkFailure},
 		{name: "network errors do not fallback", repository: repository, err: networkFailure},
 		{name: "configured SSH key permits fallback despite HTTPS token", repository: repository, credential: Credential{Token: "token", SSHPrivateKey: []byte("key")}, err: authenticationFailure, want: true},
-		{name: "discovered SSH key permits fallback despite HTTPS token", repository: repository, credential: Credential{Token: "token"}, err: authenticationFailure, want: true},
+		{name: "configured HTTPS failure never uses local SSH", repository: repository, credential: Credential{Token: "token"}, err: authenticationFailure, want: false},
 		{name: "ssh source does not fallback", repository: Repository{Transport: "ssh"}, err: authenticationFailure},
 	}
 	for _, test := range tests {
@@ -408,7 +408,7 @@ func TestSSHFallbackUsesExplicitRequestCredential(t *testing.T) {
 		t.Fatal(err)
 	}
 	explicit := Credential{Username: "git", SSHPrivateKey: []byte("request-key")}
-	_, got, err := client.prepareSSHFallback(context.Background(), repository, &explicit)
+	_, got, err := client.prepareSSHFallback(context.Background(), repository, explicit, &explicit)
 	if err != nil {
 		t.Fatal(err)
 	}
