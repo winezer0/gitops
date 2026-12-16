@@ -135,6 +135,8 @@ Go 引擎默认验证 HTTPS 证书，并要求显式配置 SSH 主机密钥信�
 
 `ProbeRequest`、`CloneRequest` 和 `CredentialTestRequest` 可通过 `OnEvent` 接收结构化进度和安全诊断事件。`CloneRequest.OnProgress` 还会提供引擎、阶段、百分比、已接收/总对象数和接收字节数。任务日志的持久化和面向用户的格式由调用方负责。
 
+接收 pack 数据与最终索引心跳共用 `Config.CloneProgressInterval`，默认 3 秒，不接受负值。最终字节数和阶段切换立即上报。`BytesPerSecond` 表示平均数据速度，`Elapsed` 表示传输和索引耗时。远端压缩消息的频率保持原样，不推算整体百分比或剩余时间。
+
 错误消息和 `Diagnostic` 不包含原始进程输出或凭证。服务商 API 路由与认证检查由 GitOps 实现；凭证的保存和查找由调用方负责。`ErrorCode` 返回稳定且经过脱敏的错误分类。
 
 ```go

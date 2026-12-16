@@ -8,10 +8,18 @@ import (
 	gitfilesystem "github.com/go-git/go-git/v5/storage/filesystem"
 )
 
+const (
+	defaultCloneProgressInterval        = 3 * time.Second
+	messageInvalidCloneProgressInterval = "clone progress interval must not be negative"
+	clonePhaseReceivingPack             = "receiving_pack"
+	clonePhaseFinalizingIndex           = "finalizing_pack_index"
+)
+
 // Count bytes accepted by the pack writer rather than remote compression output.
 type cloneTransferStorage struct {
 	*gitfilesystem.Storage
-	request CloneRequest
+	request  CloneRequest
+	interval time.Duration
 }
 
 func (s *cloneTransferStorage) PackfileWriter() (io.WriteCloser, error) {
@@ -20,7 +28,7 @@ func (s *cloneTransferStorage) PackfileWriter() (io.WriteCloser, error) {
 		return nil, err
 	}
 	now := time.Now()
-	return &cloneTransferWriter{WriteCloser: w, request: s.request, started: now, last: now}, nil
+	return &cloneTransferWriter{WriteCloser: w, request: s.request, started: now, last: now, interval: s.interval}, nil
 }
 
 type cloneTransferWriter struct {
@@ -28,6 +36,14 @@ type cloneTransferWriter struct {
 	request       CloneRequest
 	started, last time.Time
 	bytes         int64
+	interval      time.Duration
+}
+
+func (w *cloneTransferWriter) progressInterval() time.Duration {
+	if w.interval > 0 {
+		return w.interval
+	}
+	return defaultCloneProgressInterval
 }
 
 func (w *cloneTransferWriter) report(phase string) {
@@ -47,30 +63,30 @@ func (w *cloneTransferWriter) report(phase string) {
 func (w *cloneTransferWriter) Write(p []byte) (int, error) {
 	n, err := w.WriteCloser.Write(p)
 	w.bytes += int64(n)
-	if time.Since(w.last) >= time.Second {
-		w.report("receiving_pack")
+	if time.Since(w.last) >= w.progressInterval() {
+		w.report(clonePhaseReceivingPack)
 		w.last = time.Now()
 	}
 	return n, err
 }
 
 func (w *cloneTransferWriter) Close() error {
-	w.report("receiving_pack")
+	w.report(clonePhaseReceivingPack)
 	// The pack writer indexes concurrently; Close waits for its final index.
-	w.report("finalizing_pack_index")
+	w.report(clonePhaseFinalizingIndex)
 	done := make(chan struct{})
 	var joined sync.WaitGroup
 	joined.Add(1)
 	go func() {
 		defer joined.Done()
-		ticker := time.NewTicker(5 * time.Second)
+		ticker := time.NewTicker(w.progressInterval())
 		defer ticker.Stop()
 		for {
 			select {
 			case <-done:
 				return
 			case <-ticker.C:
-				w.report("finalizing_pack_index")
+				w.report(clonePhaseFinalizingIndex)
 			}
 		}
 	}()

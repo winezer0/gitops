@@ -133,6 +133,8 @@ Runtime operations do not invoke system Git, OpenSSH, or processkit. Authenticat
 
 ## Progress, diagnostics, and task logs
 
+Pack receipt and final-index heartbeat events share `Config.CloneProgressInterval` (default: `3 * time.Second`; negative values are rejected). Final byte totals and phase transitions are immediate. `BytesPerSecond` is the average pack payload rate and `Elapsed` is its transfer/index duration. Remote compression messages keep their existing cadence; no overall clone percentage or ETA is inferred.
+
 `ProbeRequest`, `CloneRequest`, and `CredentialTestRequest` accept an `OnEvent` callback for structured progress and safe diagnostics. `CloneRequest.OnProgress` also reports the engine, phase, percentage, received/total object counts, and bytes received. The caller owns task-log persistence and user-facing formatting.
 
 Error messages and `Diagnostic` do not include raw process output or credentials. GitOps implements provider API routing and authentication checks; callers remain responsible for credential storage and lookup. `ErrorCode` returns a stable, redacted error classification.

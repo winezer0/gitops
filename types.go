@@ -89,6 +89,9 @@ const (
 )
 
 type Config struct {
+	// CloneProgressInterval limits periodic pack receipt/index notifications.
+	// Zero uses three seconds; phase changes and final notifications are immediate.
+	CloneProgressInterval time.Duration
 	// CredentialsByHost contains protocol-specific identities, tried before defaults.
 	CredentialsByHost map[string]ProtocolCredentials
 	// DefaultCredentials are tried after host identities. Local discovery is used

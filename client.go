@@ -15,6 +15,9 @@ import (
 
 // NewClient validates configuration and creates a Git operation client.
 func NewClient(config Config) (*Client, error) {
+	if config.CloneProgressInterval < 0 {
+		return nil, errors.New(messageInvalidCloneProgressInterval)
+	}
 	if err := validateCredentialScopes(config); err != nil {
 		return nil, err
 	}

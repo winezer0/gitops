@@ -174,3 +174,9 @@
 - Targeted default/pinned/history/tag/checkout/cleanup tests, observer log tests, vet, and package/command compilation passed. Live failing-repository acceptance is tracked in this task conversation.
 
 - Live acceptance with TanSpec stored PAT and unchanged 15-minute budget, sequential execution: tbo completed in 7m49.5s, commit 4c3e9eda069951a7a5d2e495fffff7348eb395da, complete checkout plus native Git connectivity/status checks passed. wbo still hit the real 900s budget while receiving pack data; last 30-second log showed 1,819,901,952 bytes at 14m34s. No file-in-use cleanup warning. Thus narrowing scope is not a guarantee that large repositories fit this budget; it must not turn an unfinished clone into success.
+
+## Consistent clone progress cadence (2026-12-16)
+
+- Config.CloneProgressInterval controls pack receipt and final index heartbeat cadence, defaulting to three seconds. Negative values are rejected by NewClient. Zero retains the shared default, including direct engine callers. TanSpec inherits this default and keeps its existing three-second UI log polling; no second log throttle was introduced.
+- Final received-byte notification, phase transitions, completion and errors are not held by the periodic interval. Remote compression/sideband text keeps its existing reporting behavior; this setting controls local pack receipt/index metrics only.
+- Targeted default/custom cadence, terminal notification, index heartbeat shutdown, clone scope/history and TanSpec progress/credential adapter tests passed; GitOps vet passed. Running services were not restarted and these edits have not been pushed.

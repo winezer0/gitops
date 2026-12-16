@@ -150,7 +150,7 @@ func (engine goGitEngine) Clone(ctx context.Context, repository Repository, requ
 		}
 	}()
 	emitClonePhase(request, phase)
-	cloned, err := cloneContextWithStatCache(ctx, request.Destination, options, owner, request)
+	cloned, err := cloneContextWithStatCache(ctx, request.Destination, options, owner, &cloneTransferStorage{request: request, interval: engine.config.CloneProgressInterval})
 	if err != nil {
 		return CloneResult{}, err
 	}

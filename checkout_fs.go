@@ -19,7 +19,7 @@ import (
 
 // cloneContextWithStatCache retains go-billy's chroot and go-git's worktree
 // path checks, while caching their shared Lstat calls during a fresh clone.
-func cloneContextWithStatCache(ctx context.Context, destination string, options *git.CloneOptions, owner *cloneFileOwner, request CloneRequest) (*git.Repository, error) {
+func cloneContextWithStatCache(ctx context.Context, destination string, options *git.CloneOptions, owner *cloneFileOwner, transfer *cloneTransferStorage) (*git.Repository, error) {
 	if err := os.MkdirAll(destination, 0o755); err != nil {
 		return nil, err
 	}
@@ -49,7 +49,8 @@ func cloneContextWithStatCache(ctx context.Context, destination string, options 
 		return nil, err
 	}
 	storer := gitfilesystem.NewStorage(dotGit, cache.NewObjectLRUDefault())
-	return git.CloneContext(ctx, &cloneTransferStorage{Storage: storer, request: request}, worktree, options)
+	transfer.Storage = storer
+	return git.CloneContext(ctx, transfer, worktree, options)
 }
 
 // cloneStatCacheBasic sits below ChrootHelper so it caches both the helper's
