@@ -4,7 +4,11 @@ import (
 	"context"
 	"errors"
 	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -166,4 +170,92 @@ func TestSubmoduleConfiguredCredentialOrder(t *testing.T) {
 	if err != nil || result.Commit != "pinned" || !reflect.DeepEqual(tokens, []string{"host", "default"}) {
 		t.Fatalf("configured child attempts = %v, commit=%q error=%v", tokens, result.Commit, err)
 	}
+}
+
+func TestCredentialFailurePreservesCloneDiagnostic(t *testing.T) {
+	client, err := NewClient(Config{CredentialsByHost: map[string]ProtocolCredentials{"git.example.test": {TransportHTTPS: {Token: "configured"}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	original := &Diagnostic{Code: "git_probe_timeout", Phase: clonePhaseTransfer, Message: "Safe transfer timeout.", Timeout: time.Second, Retryable: true}
+	cause := errors.Join(context.DeadlineExceeded, errors.New("password=private-raw-error"))
+	_, attempts, err := executeCredentialPlan(context.Background(), credentialExecution{Client: client, URL: "https://git.example.test/team/repo.git", Timeout: time.Second}, func(context.Context, *Client, CredentialAttempt) (string, error) {
+		return "", &OperationError{Kind: ErrorTimeout, Cause: cause, Diagnostic: original}
+	})
+	var operation *OperationError
+	if !errors.As(err, &operation) || operation.Diagnostic.Phase != original.Phase || operation.Diagnostic.Code != original.Code || len(attempts) != 1 || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("clone diagnostic lost: %v", err)
+	}
+	if strings.Contains(operation.Diagnostic.Message, "private-raw-error") {
+		t.Fatal("unsafe details exposed")
+	}
+}
+
+// TestLiveConfiguredClone verifies the integrated scoped-credential path with an
+// opt-in identity supplied only in the environment; no secret is logged.
+func TestLiveConfiguredClone(t *testing.T) {
+	url, token := os.Getenv("GITOPS_LIVE_CONFIGURED_URL"), os.Getenv("GITOPS_LIVE_CONFIGURED_PAT")
+	if url == "" || token == "" {
+		t.Skip("opt-in configured clone")
+	}
+	repository, err := ParseURL(url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	timeout, err := time.ParseDuration(os.Getenv("GITOPS_LIVE_CONFIGURED_TIMEOUT"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, err := NewClient(Config{
+		AllowedHosts:      []string{repository.Host},
+		CredentialsByHost: map[string]ProtocolCredentials{repository.Host: {TransportHTTPS: {Username: os.Getenv("GITOPS_LIVE_CONFIGURED_USER"), Token: token}}},
+		DiscoverSSHKeys:   true, SSHConfigDir: filepath.Join(t.TempDir(), "absent-ssh-config"),
+		CredentialForRepository: func(Repository) (Credential, error) {
+			t.Error("configured clone consulted resolver")
+			return Credential{}, ErrCredentialNotConfigured
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	started := time.Now()
+	result, err := client.Clone(context.Background(), CloneRequest{URL: url, Destination: filepath.Join(root, "clone"), Timeout: timeout, AllowPartialCheckout: true})
+	if os.Getenv("GITOPS_LIVE_CONFIGURED_EXPECT_TIMEOUT") == "1" {
+		var operation *OperationError
+		if !errors.Is(err, context.DeadlineExceeded) || !errors.As(err, &operation) || operation.Diagnostic == nil || operation.Diagnostic.Phase != clonePhaseTransfer || strings.Contains(operation.Diagnostic.Message, messageCleanupWarning) {
+			t.Fatalf("wrong timeout: %v", err)
+		}
+		entries, readErr := os.ReadDir(root)
+		if readErr != nil || len(entries) != 0 {
+			t.Fatalf("timeout left staging data: %v", readErr)
+		}
+		t.Logf("configured timeout handled cleanly after %s", time.Since(started))
+		return
+	}
+	if err != nil {
+		var operation *OperationError
+		if errors.As(err, &operation) && operation.Diagnostic != nil {
+			t.Log(operation.Diagnostic.Message)
+		}
+		t.Fatal(err)
+	}
+	if result.Incomplete || len(result.SkippedPaths) != 0 {
+		t.Fatal("expected complete checkout")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	for _, args := range [][]string{{"rev-parse", "HEAD"}, {"fsck", "--connectivity-only"}, {"status", "--porcelain"}} {
+		output, verifyErr := exec.CommandContext(ctx, "git", append([]string{"-C", result.Path}, args...)...).CombinedOutput()
+		if verifyErr != nil {
+			t.Fatalf("validation %s failed: %v", args[0], verifyErr)
+		}
+		if args[0] == "rev-parse" && strings.TrimSpace(string(output)) != result.Commit {
+			t.Fatal("commit mismatch")
+		}
+		if args[0] == "status" && len(output) != 0 {
+			t.Fatal("dirty checkout")
+		}
+	}
+	t.Logf("configured clone succeeded elapsed=%s commit=%s bytes=%d", time.Since(started), result.Commit, result.SizeBytes)
 }

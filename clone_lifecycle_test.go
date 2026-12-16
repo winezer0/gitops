@@ -11,6 +11,11 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/go-git/go-billy/v5/helper/chroot"
+	"github.com/go-git/go-billy/v5/osfs"
+	"github.com/go-git/go-git/v5/plumbing/cache"
+	gitfilesystem "github.com/go-git/go-git/v5/storage/filesystem"
 )
 
 // TestWorkspaceRenamePolicy verifies bounded retries, cancellation and permanent errors.
@@ -319,5 +324,136 @@ func assertPathDoesNotExist(t *testing.T, path string) {
 	t.Helper()
 	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("clone path still exists or could not be checked: %v", err)
+	}
+}
+
+// TestCloneResourcesReleaseBrokenPack exercises the dependency's actual failed
+// index-close path, then deletes files before the test process exits.
+func TestCloneResourcesReleaseBrokenPack(t *testing.T) {
+	for _, payload := range []string{"invalid pack bytes", "PACK\x00\x00\x00\x02\x00\x00\x00\x01"} {
+		t.Run(payload[:4], func(t *testing.T) {
+			root := t.TempDir()
+			fs, err := newCloneStatCacheBasic(osfs.Default, root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer fs.owner.Close()
+			storage := gitfilesystem.NewStorage(chroot.New(fs, fs.root), cache.NewObjectLRUDefault())
+			writer, err := storage.PackfileWriter()
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, writeErr := writer.Write([]byte(payload))
+			closeErr := writer.Close()
+			if writeErr == nil && closeErr == nil {
+				t.Fatal("corrupt pack unexpectedly accepted")
+			}
+			if err := fs.owner.Close(); err != nil {
+				t.Fatal(err)
+			}
+			fs.owner.mu.Lock()
+			remaining := len(fs.owner.files)
+			fs.owner.mu.Unlock()
+			if remaining != 0 {
+				t.Fatalf("open files: %d", remaining)
+			}
+			renamed := root + "-released"
+			if err := os.Rename(root, renamed); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.RemoveAll(renamed); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestCleanupDiagnosticPreservesPrimary(t *testing.T) {
+	primary := context.DeadlineExceeded
+	cleanup := &os.PathError{Op: "remove", Path: "staging/pack", Err: windowsSharingViolation}
+	err := &workspaceCleanupFailure{primary: primary, cleanup: cleanup}
+	diagnostic := diagnosticForError(err, clonePhaseTransfer, Repository{}, "", time.Second, time.Second)
+	if diagnostic.Code != "git_probe_timeout" || diagnostic.Phase != clonePhaseTransfer || !diagnostic.Retryable || !strings.Contains(diagnostic.Message, "Cleanup warning:") || !strings.Contains(diagnostic.Message, "staging/pack") {
+		t.Fatalf("primary diagnostic lost: %+v", diagnostic)
+	}
+	if errorKind(err) != ErrorTimeout || !errors.Is(err, primary) || !errors.Is(err, cleanup) {
+		t.Fatal("error causes lost")
+	}
+}
+
+func TestClonePhaseCancellationReleasesFiles(t *testing.T) {
+	remote := createBareFixture(t)
+	repository := Repository{URL: remote, Host: "local.test", Transport: TransportHTTPS}
+	for _, phase := range []string{clonePhaseTransfer, clonePhaseCheckout} {
+		t.Run(phase, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			destination := filepath.Join(t.TempDir(), "clone")
+			_, err := (goGitEngine{}).Clone(ctx, repository, CloneRequest{Destination: destination, OnEvent: func(event OperationEvent) {
+				if event.Phase == phase {
+					cancel()
+				}
+			}}, Credential{}, time.Second, "")
+			var operation *OperationError
+			if !errors.Is(err, context.Canceled) || !errors.As(err, &operation) || operation.Diagnostic.Phase != phase {
+				t.Fatalf("wrong cancellation: %v", err)
+			}
+			renamed := destination + "-released"
+			if err := os.Rename(destination, renamed); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.RemoveAll(renamed); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestCloneReportsParentDeadlineBudget(t *testing.T) {
+	server, _, ca := newBlockingLocalGitServer(t)
+	defer server.Close()
+	client, err := NewClient(Config{Timeout: time.Second, CABundle: ca})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	_, err = client.Clone(ctx, CloneRequest{URL: server.URL + "/repo.git", Destination: filepath.Join(t.TempDir(), "clone")})
+	var operation *OperationError
+	if !errors.Is(err, context.DeadlineExceeded) || !errors.As(err, &operation) || operation.Diagnostic.Timeout > 100*time.Millisecond || operation.Diagnostic.Timeout <= 0 {
+		t.Fatalf("parent budget lost: %v", err)
+	}
+}
+
+func TestCloneOwnedFileCancellationAndClose(t *testing.T) {
+	root := t.TempDir()
+	fs, err := newCloneStatCacheBasic(osfs.Default, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	fs.owner.ctx = ctx
+	file, err := fs.Create(filepath.Join(root, "file"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cancel()
+	for _, op := range []func() error{
+		func() error { _, err := file.Write([]byte("data")); return err },
+		func() error { _, err := file.Read(make([]byte, 1)); return err },
+		func() error { _, err := file.ReadAt(make([]byte, 1), 0); return err },
+	} {
+		if err := op(); !errors.Is(err, context.Canceled) {
+			t.Fatalf("IO ignored cancellation: %v", err)
+		}
+	}
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := fs.owner.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := file.Close(); err != nil {
+		t.Fatalf("duplicate close: %v", err)
 	}
 }

@@ -77,7 +77,6 @@ func executeCredentialPlan[T any](ctx context.Context, execution credentialExecu
 		}
 	}
 	diagnostic := *attemptDiagnostic(err)
-	diagnostic.Phase = CredentialPhase
 	diagnostic.Message += fmt.Sprintf("\nGit repository access failed after %d credential attempt(s).\n%s", len(attempts), strings.Join(summaries, "\n"))
 	kind := ErrorKind(ErrorCode(err))
 	if ctx.Err() != nil {
@@ -127,7 +126,7 @@ func attemptDiagnostic(err error) *Diagnostic {
 			diagnostic.HTTPStatusCode = http.StatusNotFound
 		}
 	}
-	if diagnostic.HTTPStatusCode != 0 {
+	if diagnostic.HTTPStatusCode != 0 && !strings.Contains(diagnostic.Message, fmt.Sprintf("HTTP %d", diagnostic.HTTPStatusCode)) {
 		diagnostic.Message += fmt.Sprintf(" HTTP %d.", diagnostic.HTTPStatusCode)
 	}
 	if detail := safeErrorDetails(err); detail != "" && !strings.Contains(diagnostic.Message, detail) {

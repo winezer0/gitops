@@ -88,6 +88,7 @@ const (
 	messageWorkspaceCleanup = "clean staged workspace %q: %w"
 	workspaceFileAttempts   = 10
 	workspaceFileDelay      = 25 * time.Millisecond
+	workspaceCleanupTimeout = 5 * time.Second
 	windowsAccessDenied     = syscall.Errno(5)
 	windowsSharingViolation = syscall.Errno(32)
 	windowsLockViolation    = syscall.Errno(33)
@@ -123,9 +124,15 @@ func renameWorkspace(ctx context.Context, source, destination string, rename fun
 
 // cleanupWorkspace preserves both the operation failure and any bounded cleanup failure.
 func cleanupWorkspace(path string, operationErr error, removeAll func(string) error) error {
-	err := retryWorkspaceOperation(context.Background(), func() error { return removeAll(path) })
+	ctx, cancel := context.WithTimeout(context.Background(), workspaceCleanupTimeout)
+	defer cancel()
+	err := retryWorkspaceOperation(ctx, func() error { return removeAll(path) })
 	if err != nil {
-		return errors.Join(operationErr, operationError(fmt.Errorf(messageWorkspaceCleanup, path, err)))
+		cleanup := operationError(fmt.Errorf(messageWorkspaceCleanup, path, err))
+		if operationErr == nil {
+			return cleanup
+		}
+		return &workspaceCleanupFailure{primary: operationErr, cleanup: cleanup}
 	}
 	return operationErr
 }
@@ -162,4 +169,15 @@ func publishWorkspace(ctx context.Context, staging, destination string, replaceE
 		return fmt.Errorf("new workspace was published but backup %q could not be removed: %w", backup, err)
 	}
 	return nil
+}
+
+// workspaceCleanupFailure retains both causes without promoting cleanup to the
+// primary diagnostic. Cleanup runs only after the engine releases its resources.
+type workspaceCleanupFailure struct{ primary, cleanup error }
+
+func (failure *workspaceCleanupFailure) Error() string {
+	return errors.Join(failure.primary, failure.cleanup).Error()
+}
+func (failure *workspaceCleanupFailure) Unwrap() []error {
+	return []error{failure.primary, failure.cleanup}
 }
