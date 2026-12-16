@@ -89,6 +89,10 @@ const (
 )
 
 type Config struct {
+	// SSHPrivateKeyRoot optionally confines explicitly configured key files to this directory.
+	// Empty preserves unrestricted explicit paths. Inline keys are unaffected.
+	SSHPrivateKeyRoot string
+
 	// CloneProgressInterval limits periodic pack receipt/index notifications.
 	// Zero uses three seconds; phase changes and final notifications are immediate.
 	CloneProgressInterval time.Duration

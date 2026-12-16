@@ -344,12 +344,16 @@ func authMethod(repository Repository, credential Credential, config Config, tim
 	if credential.SSHPrivateKeyPath != "" || len(credential.SSHPrivateKey) > 0 {
 		var auth *gitSSH.PublicKeys
 		if credential.SSHPrivateKeyPath != "" {
-			auth, err = gitSSH.NewPublicKeysFromFile(username, credential.SSHPrivateKeyPath, credential.Passphrase)
+			var data []byte
+			data, err = readSSHPrivateKey(credential.SSHPrivateKeyPath, config.SSHPrivateKeyRoot)
+			if err == nil {
+				auth, err = sshPrivateKeyAuth(username, data, credential.Passphrase)
+			}
 		} else {
-			auth, err = gitSSH.NewPublicKeys(username, credential.SSHPrivateKey, credential.Passphrase)
+			auth, err = sshPrivateKeyAuth(username, credential.SSHPrivateKey, credential.Passphrase)
 		}
 		if err != nil {
-			return nil, fmt.Errorf("load SSH private key: %w", err)
+			return nil, sshPrivateKeyError(err)
 		}
 		authMethods = []ssh.AuthMethod{ssh.PublicKeys(auth.Signer)}
 	} else {

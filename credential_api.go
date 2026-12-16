@@ -258,6 +258,11 @@ func (client *Client) testSSHCredential(ctx context.Context, request CredentialT
 	}
 	auth, err := authMethod(repository, credential, client.config, timeout, sshAuthEventSink{observer: onEvent, operation: "credential_test"})
 	if err != nil {
+		var operation *OperationError
+		if errors.As(err, &operation) && operation.Diagnostic != nil {
+			d := operation.Diagnostic
+			return finish(CredentialStatusUnknown, ProfileAccessNotChecked, d.Code, d.Phase, d.Message, d.Recommendation, false, err)
+		}
 		return finish(CredentialStatusUnknown, ProfileAccessNotChecked, "git_credential_setup_failed", "credential_setup", "The SSH credential or host-key trust could not be prepared.", "Check the private key, passphrase, and SSH host-key trust settings.", false, err)
 	}
 	publicKeys, ok := auth.(*goGitSSHAuth)

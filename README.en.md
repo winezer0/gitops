@@ -191,3 +191,7 @@ changes, err := client.ChangedFiles(ctx, gitops.ChangedFilesRequest{
     To:   "feature",
 })
 ```
+
+### SSH private-key file boundary
+
+`Config.SSHPrivateKeyRoot` optionally confines explicitly configured key files to an allowed directory. Empty preserves existing full-path behavior. Relative key paths resolve under this directory; escapes through parent paths, symlinks and Windows junctions are rejected by the rooted file handle. Inline private keys are unaffected. File reads are limited to 64 KiB. Structured `git_ssh_key_*` diagnostics distinguish missing files, denied access, unsafe paths, non-regular files, oversized files, invalid keys and missing/incorrect passphrases. Diagnostics omit private-key content and absolute home paths.

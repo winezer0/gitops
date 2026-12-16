@@ -107,8 +107,11 @@ func attemptDiagnostic(err error) *Diagnostic {
 	}
 	diagnostic := &Diagnostic{Code: DiagnosticCredentialFailure, Phase: CredentialPhase}
 	var operation *OperationError
+	structuredMessage := false
 	if errors.As(err, &operation) && operation.Diagnostic != nil {
 		*diagnostic = *operation.Diagnostic
+		// Structured diagnostics already own redaction and actionable details.
+		structuredMessage = diagnostic.Message != ""
 	}
 	if ErrorCode(err) == string(ErrorNotFound) && canTryNextCredential(err) {
 		diagnostic.Message = repositoryUnavailableMessage
@@ -129,7 +132,7 @@ func attemptDiagnostic(err error) *Diagnostic {
 	if diagnostic.HTTPStatusCode != 0 && !strings.Contains(diagnostic.Message, fmt.Sprintf("HTTP %d", diagnostic.HTTPStatusCode)) {
 		diagnostic.Message += fmt.Sprintf(" HTTP %d.", diagnostic.HTTPStatusCode)
 	}
-	if detail := safeErrorDetails(err); detail != "" && !strings.Contains(diagnostic.Message, detail) {
+	if detail := safeErrorDetails(err); !structuredMessage && detail != "" && !strings.Contains(diagnostic.Message, detail) {
 		diagnostic.Message += errorDetailPrefix + detail
 	}
 
