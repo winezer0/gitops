@@ -3,6 +3,7 @@ package gitops
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"net/http"
 	"os"
@@ -28,11 +29,17 @@ func successDiagnostic(repository Repository, ref string, timeout, duration time
 }
 
 func diagnosticForError(err error, phase string, repository Repository, ref string, timeout, duration time.Duration) Diagnostic {
+	var cleanup *workspaceCleanupFailure
+	if errors.As(err, &cleanup) {
+		diagnostic := diagnosticForError(cleanup.primary, phase, repository, ref, timeout, duration)
+		diagnostic.Message = limitedDiagnosticText(diagnostic.Message+messageCleanupWarning+safeErrorDetails(cleanup.cleanup), 4096)
+		return diagnostic
+	}
 	var operation *OperationError
 	if errors.As(err, &operation) && operation.Diagnostic != nil {
 		diagnostic := *operation.Diagnostic
 		isFallbackDiagnostic := diagnostic.Code == "git_transport_fallback_failed"
-		if !isFallbackDiagnostic && diagnostic.Phase != "checkout" {
+		if !isFallbackDiagnostic && diagnostic.Phase == "" {
 			diagnostic.Phase = phase
 			diagnostic.Transport = repository.Transport
 		}
@@ -96,8 +103,8 @@ func diagnosticForError(err error, phase string, repository Repository, ref stri
 		diagnostic.Recommendation = "Retry the operation if it was canceled unintentionally."
 	case errors.Is(err, context.DeadlineExceeded):
 		diagnostic.Code = "git_probe_timeout"
-		diagnostic.Message = "Git remote did not respond before the operation timeout."
-		diagnostic.Recommendation = "Check network, VPN, firewall, and proxy connectivity, then increase the operation timeout if needed."
+		diagnostic.Message = fmt.Sprintf(messageOperationTimeout, phase, timeout.Round(time.Millisecond))
+		diagnostic.Recommendation = "Review the failed phase and operation time limit; check connectivity for transfer failures and increase the limit for large repositories."
 		diagnostic.Retryable = true
 	case errors.Is(err, ErrSSHHostKeyChanged):
 		diagnostic.Code, diagnostic.Phase = "git_ssh_host_key_changed", "host_key_validation"
@@ -172,6 +179,10 @@ func httpStatusCodeFromError(err error) int {
 }
 
 func errorKind(err error) ErrorKind {
+	var cleanup *workspaceCleanupFailure
+	if errors.As(err, &cleanup) {
+		return errorKind(cleanup.primary)
+	}
 	var operation *OperationError
 	if errors.As(err, &operation) {
 		return operation.Kind

@@ -60,7 +60,7 @@ func (engine goGitEngine) Probe(ctx context.Context, repository Repository, requ
 	return parseReferences(repository, request.Ref, []byte(output.String()), engine.Name())
 }
 
-func (engine goGitEngine) Clone(ctx context.Context, repository Repository, request CloneRequest, credential Credential, timeout time.Duration, proxyURL string) (CloneResult, error) {
+func (engine goGitEngine) Clone(ctx context.Context, repository Repository, request CloneRequest, credential Credential, timeout time.Duration, proxyURL string) (cloneResult CloneResult, returnErr error) {
 	if err := validateRequestedRef(request.Ref); err != nil {
 		return CloneResult{}, err
 	}
@@ -88,11 +88,9 @@ func (engine goGitEngine) Clone(ctx context.Context, repository Repository, requ
 	if commit == "" && isCommit(request.Ref) {
 		commit = request.Ref
 	}
-	// A pinned commit can differ from the branch head selected by Clone. Avoid
-	// materializing that intermediate tree; the requested commit is checked out
-	// after it has been resolved below. Sparse clones also require deferred checkout.
-	noCheckout := request.AllowPartialCheckout || commit != "" || len(request.SparsePaths) > 0
-	options := &git.CloneOptions{URL: remoteURL, Auth: auth, Depth: depth, NoCheckout: noCheckout, RecurseSubmodules: git.NoRecurseSubmodules, Tags: git.NoTags, SingleBranch: request.Ref != "" && !isCommit(request.Ref), ProxyOptions: proxy, CABundle: engine.config.CABundle}
+	// Separate transfer/indexing from checkout so cancellation and diagnostics
+	// describe the actual phase. Pinned and sparse requests share this lifecycle.
+	options := &git.CloneOptions{URL: remoteURL, Auth: auth, Depth: depth, NoCheckout: true, RecurseSubmodules: git.NoRecurseSubmodules, Tags: git.NoTags, SingleBranch: request.Ref != "" && !isCommit(request.Ref), ProxyOptions: proxy, CABundle: engine.config.CABundle}
 	if request.OnProgress != nil || request.OnEvent != nil {
 		options.Progress = &progressWriter{engine: engine.Name(), operation: "clone", callback: request.OnProgress, observer: request.OnEvent}
 	}
@@ -112,8 +110,29 @@ func (engine goGitEngine) Clone(ctx context.Context, repository Repository, requ
 			options.Tags = git.AllTags
 		}
 	}
-	cloned, err := cloneContextWithStatCache(ctx, request.Destination, options)
+	owner := &cloneFileOwner{ctx: ctx}
+	phase := clonePhaseTransfer
+	started := time.Now()
+	defer func() {
+		closeErr := owner.Close()
+		if closeErr != nil && returnErr != nil {
+			returnErr = &workspaceCleanupFailure{primary: returnErr, cleanup: closeErr}
+		} else {
+			returnErr = errors.Join(returnErr, closeErr)
+		}
+		if returnErr != nil {
+			diagnostic := diagnosticForError(returnErr, phase, repository, request.Ref, timeout, time.Since(started))
+			returnErr = &OperationError{Kind: errorKind(returnErr), Retryable: diagnostic.Retryable, Cause: returnErr, Diagnostic: &diagnostic}
+		}
+	}()
+	emitClonePhase(request, phase)
+	cloned, err := cloneContextWithStatCache(ctx, request.Destination, options, owner)
 	if err != nil {
+		return CloneResult{}, err
+	}
+	phase = clonePhaseCheckout
+	emitClonePhase(request, phase)
+	if err := ctx.Err(); err != nil {
 		return CloneResult{}, err
 	}
 	worktree, err := cloned.Worktree()
@@ -175,6 +194,17 @@ func (engine goGitEngine) Clone(ctx context.Context, repository Repository, requ
 		resolvedRef = "HEAD"
 	}
 	result := CloneResult{Repository: repository, Commit: head.Hash().String(), Engine: engine.Name(), Path: request.Destination, ResolvedRef: resolvedRef}
+	if !request.AllowPartialCheckout && commit == "" && len(request.SparsePaths) == 0 {
+		checkout := &git.CheckoutOptions{Force: true}
+		if head.Name().IsBranch() {
+			checkout.Branch = head.Name()
+		} else {
+			checkout.Hash = head.Hash()
+		}
+		if err := worktree.Checkout(checkout); err != nil {
+			return CloneResult{}, err
+		}
+	}
 	if request.AllowPartialCheckout {
 		if commit != "" {
 			result.Commit = commit
@@ -184,6 +214,9 @@ func (engine goGitEngine) Clone(ctx context.Context, repository Repository, requ
 			return CloneResult{}, err
 		}
 		result.Incomplete = len(result.SkippedPaths) > 0
+	}
+	if err := ctx.Err(); err != nil {
+		return CloneResult{}, err
 	}
 	return result, nil
 }

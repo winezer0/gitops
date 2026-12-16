@@ -110,12 +110,12 @@ func (client *Client) Probe(ctx context.Context, request ProbeRequest) (ProbeRes
 // Clone creates a working copy and checks out the requested branch, tag, or commit.
 func (client *Client) Clone(ctx context.Context, request CloneRequest) (cloneResult CloneResult, returnErr error) {
 	started := time.Now()
+	phase := "clone"
 	var repository Repository
 	defer func() {
 		if returnErr == nil {
 			return
 		}
-		phase := "clone"
 		diagnostic := diagnosticForError(returnErr, phase, repository, request.Ref, request.Timeout, time.Since(started))
 		returnErr = &OperationError{Kind: errorKind(returnErr), Retryable: diagnostic.Retryable, Cause: returnErr, Diagnostic: &diagnostic}
 		emitProgress(request.OnEvent, OperationEvent{Kind: EventDiagnostic, Operation: "clone", Engine: cloneResult.Engine, Diagnostic: &diagnostic})
@@ -124,6 +124,9 @@ func (client *Client) Clone(ctx context.Context, request CloneRequest) (cloneRes
 		return CloneResult{}, operationError(fmt.Errorf("clone limits must not be negative"))
 	}
 	timeout := client.requestTimeout(request.Timeout)
+	if deadline, ok := ctx.Deadline(); ok {
+		timeout = min(timeout, max(time.Duration(0), time.Until(deadline)))
+	}
 	request.Timeout = timeout
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -247,12 +250,14 @@ func (client *Client) Clone(ctx context.Context, request CloneRequest) (cloneRes
 	if errors.Is(monitorErr, ErrCloneSizeLimit) {
 		return CloneResult{}, operationError(ErrCloneSizeLimit)
 	}
-	if monitorErr != nil && !errors.Is(monitorErr, context.Canceled) {
+	if monitorErr != nil && !errors.Is(monitorErr, context.Canceled) && (!errors.Is(monitorErr, context.DeadlineExceeded) || err == nil) {
 		return CloneResult{}, operationError(monitorErr)
 	}
 	if err != nil {
 		return CloneResult{}, operationError(err)
 	}
+	phase = clonePhaseValidation
+	emitClonePhase(request, phase)
 	if err := checkWorkspaceSize(ctx, staging, maxBytes); err != nil {
 		return CloneResult{}, operationError(err)
 	}
@@ -260,6 +265,8 @@ func (client *Client) Clone(ctx context.Context, request CloneRequest) (cloneRes
 	if err != nil {
 		return CloneResult{}, operationError(err)
 	}
+	phase = clonePhasePublish
+	emitClonePhase(request, phase)
 	if err := publishWorkspace(ctx, staging, destination, exists, workspaceFilesystem{rename: os.Rename, removeAll: os.RemoveAll}); err != nil {
 		return CloneResult{}, operationError(err)
 	}
