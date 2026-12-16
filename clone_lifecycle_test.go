@@ -433,7 +433,8 @@ func TestCloneOwnedFileCancellationAndClose(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	fs.owner.ctx = ctx
-	file, err := fs.Create(filepath.Join(root, "file"))
+	// The filesystem canonicalizes root; use the same path spelling as its boundary check.
+	file, err := fs.Create(filepath.Join(fs.root, "file"))
 	if err != nil {
 		t.Fatal(err)
 	}
