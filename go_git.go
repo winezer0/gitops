@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	git "github.com/go-git/go-git/v5"
@@ -90,9 +91,32 @@ func (engine goGitEngine) Clone(ctx context.Context, repository Repository, requ
 	}
 	// Separate transfer/indexing from checkout so cancellation and diagnostics
 	// describe the actual phase. Pinned and sparse requests share this lifecycle.
-	options := &git.CloneOptions{URL: remoteURL, Auth: auth, Depth: depth, NoCheckout: true, RecurseSubmodules: git.NoRecurseSubmodules, Tags: git.NoTags, SingleBranch: request.Ref != "" && !isCommit(request.Ref), ProxyOptions: proxy, CABundle: engine.config.CABundle}
+	// Serialize remote sideband and local pack/index observers.
+	var observerMu sync.Mutex
+	if callback := request.OnEvent; callback != nil {
+		request.OnEvent = func(event OperationEvent) { observerMu.Lock(); defer observerMu.Unlock(); callback(event) }
+	}
+	if callback := request.OnProgress; callback != nil {
+		request.OnProgress = func(event ProgressEvent) { observerMu.Lock(); defer observerMu.Unlock(); callback(event) }
+	}
+	options := &git.CloneOptions{URL: remoteURL, Auth: auth, Depth: depth, NoCheckout: true, RecurseSubmodules: git.NoRecurseSubmodules, Tags: git.NoTags, SingleBranch: commit == "" || (request.Ref != "" && !isCommit(request.Ref)), ProxyOptions: proxy, CABundle: engine.config.CABundle}
 	if request.OnProgress != nil || request.OnEvent != nil {
 		options.Progress = &progressWriter{engine: engine.Name(), operation: "clone", callback: request.OnProgress, observer: request.OnEvent}
+	}
+	// A caller may pin the probed branch tip. Keep that common path narrow,
+	// while retaining historical-commit retrieval when no advertised tip matches.
+	if commit != "" && request.Ref == "" {
+		refs, err := git.NewRemote(nil, &config.RemoteConfig{Name: "origin", URLs: []string{remoteURL}}).ListContext(ctx, &git.ListOptions{Auth: auth, Timeout: int(timeout.Seconds()), ProxyOptions: proxy, CABundle: engine.config.CABundle})
+		if err != nil {
+			return CloneResult{}, err
+		}
+		for _, ref := range refs {
+			if ref.Name().IsBranch() && ref.Hash().String() == commit {
+				options.SingleBranch = true
+				options.ReferenceName = ref.Name()
+				break
+			}
+		}
 	}
 	if request.Ref != "" && !isCommit(request.Ref) {
 		options.ReferenceName = plumbing.NewBranchReferenceName(request.Ref)
@@ -126,7 +150,7 @@ func (engine goGitEngine) Clone(ctx context.Context, repository Repository, requ
 		}
 	}()
 	emitClonePhase(request, phase)
-	cloned, err := cloneContextWithStatCache(ctx, request.Destination, options, owner)
+	cloned, err := cloneContextWithStatCache(ctx, request.Destination, options, owner, request)
 	if err != nil {
 		return CloneResult{}, err
 	}

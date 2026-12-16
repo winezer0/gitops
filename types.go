@@ -219,6 +219,8 @@ type ProgressEvent struct {
 	ReceivedObjects int64
 	TotalObjects    int64
 	BytesReceived   int64
+	BytesPerSecond  int64         // Average pack payload rate since its writer opened.
+	Elapsed         time.Duration // Elapsed pack transfer/index time when available.
 }
 
 type CloneResult struct {
@@ -267,6 +269,8 @@ type OperationEvent struct {
 	ReceivedObjects int64
 	TotalObjects    int64
 	BytesReceived   int64
+	BytesPerSecond  int64         // Average pack payload rate since its writer opened.
+	Elapsed         time.Duration // Elapsed pack transfer/index time when available.
 	Diagnostic      *Diagnostic
 }
 

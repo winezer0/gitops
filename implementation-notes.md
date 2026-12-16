@@ -165,3 +165,12 @@
 - Only GitOps is being merged. TanSpec branches, existing source/frontend modifications, and its running service are unchanged by this integration. Branch/worktree cleanup and remote publication are outside this request.
 
 - Integrated live acceptance passed: configured host PAT clone timed out cleanly at 15.007 seconds with fetch_and_index preserved and no staging remnants. The 900-second run completed in 463.836 seconds at c5d1b05eaeebef9c14ef5596bd447bcaba37da2a, size 1,576,185,858 bytes, no skipped paths. Published HEAD, object connectivity and clean worktree were verified. The resolver was never consulted. All-package compilation also passed.
+
+## Default-branch clone scope and pack progress (2026-12-16)
+
+- Recurring timeout investigation: remote compression reaching 100% did not mean transfer/indexing had finished. Empty refs previously shallow-fetched every branch (28 tips for tbo).
+- Default clones now fetch one branch. Pinned commits matching advertised branch tips also use one branch, including TanSpec probe-pinned requests. Historical commits retain their previous retrieval path: blindly enabling SingleBranch broke TestCloneResolvesOlderCommitSHA and was rejected.
+- Count actual accepted pack bytes through the storage PackfileWriter interface, report average bytes/s and elapsed time, and emit bounded-frequency final-index waiting events. Serialize callbacks from remote and local progress producers. TanSpec preserves these metrics in stage logs. No timeout increase or credential change.
+- Targeted default/pinned/history/tag/checkout/cleanup tests, observer log tests, vet, and package/command compilation passed. Live failing-repository acceptance is tracked in this task conversation.
+
+- Live acceptance with TanSpec stored PAT and unchanged 15-minute budget, sequential execution: tbo completed in 7m49.5s, commit 4c3e9eda069951a7a5d2e495fffff7348eb395da, complete checkout plus native Git connectivity/status checks passed. wbo still hit the real 900s budget while receiving pack data; last 30-second log showed 1,819,901,952 bytes at 14m34s. No file-in-use cleanup warning. Thus narrowing scope is not a guarantee that large repositories fit this budget; it must not turn an unfinished clone into success.

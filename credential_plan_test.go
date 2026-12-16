@@ -220,7 +220,13 @@ func TestLiveConfiguredClone(t *testing.T) {
 	}
 	root := t.TempDir()
 	started := time.Now()
-	result, err := client.Clone(context.Background(), CloneRequest{URL: url, Destination: filepath.Join(root, "clone"), Timeout: timeout, AllowPartialCheckout: true})
+	lastLog := started
+	result, err := client.Clone(context.Background(), CloneRequest{URL: url, Destination: filepath.Join(root, "clone"), Timeout: timeout, AllowPartialCheckout: true, OnEvent: func(event OperationEvent) {
+		if event.BytesReceived > 0 && time.Since(lastLog) >= 30*time.Second {
+			t.Logf("phase=%s received=%d average=%d bytes/s elapsed=%s", event.Phase, event.BytesReceived, event.BytesPerSecond, event.Elapsed.Round(time.Second))
+			lastLog = time.Now()
+		}
+	}})
 	if os.Getenv("GITOPS_LIVE_CONFIGURED_EXPECT_TIMEOUT") == "1" {
 		var operation *OperationError
 		if !errors.Is(err, context.DeadlineExceeded) || !errors.As(err, &operation) || operation.Diagnostic == nil || operation.Diagnostic.Phase != clonePhaseTransfer || strings.Contains(operation.Diagnostic.Message, messageCleanupWarning) {
@@ -242,6 +248,10 @@ func TestLiveConfiguredClone(t *testing.T) {
 	}
 	if result.Incomplete || len(result.SkippedPaths) != 0 {
 		t.Fatal("expected complete checkout")
+	}
+	shallow, readErr := os.ReadFile(filepath.Join(result.Path, ".git", "shallow"))
+	if readErr != nil || len(strings.Fields(string(shallow))) != 1 {
+		t.Fatalf("default clone did not retain exactly one shallow tip: %v", readErr)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
