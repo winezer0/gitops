@@ -25,19 +25,7 @@ import (
 
 func TestProbeAndCloneUseVerifiedGitSuffix(t *testing.T) {
 	disableHTTPProxyEnvironment(t)
-	bare := createBareFixture(t)
-	execPath, err := exec.Command("git", "--exec-path").Output()
-	if err != nil {
-		t.Fatal(err)
-	}
-	backend := filepath.Join(strings.TrimSpace(string(execPath)), "git-http-backend")
-	if _, err := os.Stat(backend); err != nil {
-		backend += ".exe"
-	}
-	if _, err := os.Stat(backend); err != nil {
-		t.Skip("git-http-backend is unavailable")
-	}
-	gitHandler := &cgi.Handler{Path: backend, Env: []string{"GIT_PROJECT_ROOT=" + filepath.Dir(bare), "GIT_HTTP_EXPORT_ALL=1"}}
+	gitHandler := localGitHTTPBackend(t)
 	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		if strings.HasPrefix(request.URL.Path, "/remote/") {
 			writer.WriteHeader(http.StatusInternalServerError)
@@ -64,6 +52,83 @@ func TestProbeAndCloneUseVerifiedGitSuffix(t *testing.T) {
 	clone, err := client.Clone(context.Background(), CloneRequest{URL: server.URL + "/remote", Destination: filepath.Join(t.TempDir(), "checkout")})
 	if err != nil || clone.Repository.URL != server.URL+"/remote.git" {
 		t.Fatalf("clone = %#v, %v", clone, err)
+	}
+}
+
+func localGitHTTPBackend(t *testing.T) http.Handler {
+	t.Helper()
+	bare := createBareFixture(t)
+	execPath, err := exec.Command("git", "--exec-path").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	backend := filepath.Join(strings.TrimSpace(string(execPath)), "git-http-backend")
+	if _, err := os.Stat(backend); err != nil {
+		backend += ".exe"
+	}
+	if _, err := os.Stat(backend); err != nil {
+		t.Skip("git-http-backend is unavailable")
+	}
+	return &cgi.Handler{Path: backend, Env: []string{"GIT_PROJECT_ROOT=" + filepath.Dir(bare), "GIT_HTTP_EXPORT_ALL=1"}}
+}
+
+func TestClientCloneChecksFinalWorkspaceSize(t *testing.T) {
+	disableHTTPProxyEnvironment(t)
+	server := httptest.NewServer(localGitHTTPBackend(t))
+	defer server.Close()
+	const maximum = 1 << 20
+	for _, test := range []struct {
+		name     string
+		mutation string
+		want     error
+	}{
+		{name: "valid checkout"},
+		{name: "oversized at publication", mutation: "oversized", want: ErrCloneSizeLimit},
+		{name: "root removed at publication", mutation: "removed", want: os.ErrNotExist},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			client, err := NewClient(Config{MaxCloneBytes: maximum})
+			if err != nil {
+				t.Fatal(err)
+			}
+			root := t.TempDir()
+			destination := filepath.Join(root, "checkout")
+			validated := false
+			result, err := client.Clone(context.Background(), CloneRequest{
+				URL: server.URL + "/remote.git", Destination: destination,
+				OnEvent: func(event OperationEvent) {
+					if event.Phase != clonePhaseValidation {
+						return
+					}
+					validated = true
+					staging, err := filepath.Glob(filepath.Join(root, ".checkout.gitops-stage-*"))
+					if err != nil || len(staging) != 1 {
+						t.Fatalf("staging directories = %v, %v", staging, err)
+					}
+					switch test.mutation {
+					case "oversized":
+						if err := os.WriteFile(filepath.Join(staging[0], "oversized"), make([]byte, maximum+1), 0600); err != nil {
+							t.Fatal(err)
+						}
+					case "removed":
+						if err := os.Rename(staging[0], filepath.Join(root, "removed-workspace")); err != nil {
+							t.Fatal(err)
+						}
+					}
+				},
+			})
+			if !validated || !errors.Is(err, test.want) {
+				t.Fatalf("clone validation reached=%t, error=%v; want %v", validated, err, test.want)
+			}
+			if test.want != nil {
+				assertPathDoesNotExist(t, destination)
+				return
+			}
+			size, err := directorySize(destination)
+			if err != nil || size <= 0 || result.SizeBytes != size {
+				t.Fatalf("published size = %d, measured size=%d, error=%v", result.SizeBytes, size, err)
+			}
+		})
 	}
 }
 

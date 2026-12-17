@@ -270,10 +270,7 @@ func (client *Client) Clone(ctx context.Context, request CloneRequest) (cloneRes
 	}
 	phase = clonePhaseValidation
 	emitClonePhase(request, phase)
-	if err := checkWorkspaceSize(ctx, staging, maxBytes); err != nil {
-		return CloneResult{}, operationError(err)
-	}
-	result.SizeBytes, err = directorySize(staging)
+	result.SizeBytes, err = measureWorkspaceSize(ctx, staging, maxBytes, workspaceSizeStrict)
 	if err != nil {
 		return CloneResult{}, operationError(err)
 	}
