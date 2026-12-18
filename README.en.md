@@ -141,7 +141,7 @@ Git repository operations run through go-git and in-process Go SSH; GitOps does 
 | `custom` | Uses the proxy URL in the policy. |
 | `direct` | Connects directly without a proxy. |
 
-Proxy URLs support `http://`, `https://`, `socks5://`, and `socks5h://`. ProcessKit's `processkit/proxy` package validates and normalizes them, including SOCKS share links. For example, `socks://dXNlcjpwYXNz@proxy.example:1080#work` normalizes to `socks5://user:pass@proxy.example:1080`. Base64-encoded `username:password` credentials and optional `#label` fragments are supported; labels are removed. GitOps applies the normalized URL through Go's HTTP transport. Go's HTTP transport currently treats `socks5` and `socks5h` the same.
+Proxy URLs support `http://`, `https://`, and `socks5://`. ProcessKit's `processkit/proxy` package validates and normalizes them, including SOCKS share links. For example, `socks://dXNlcjpwYXNz@proxy.example:1080#work` normalizes to `socks5://user:pass@proxy.example:1080`. Base64-encoded `username:password` credentials and optional `#label` fragments are supported; labels are removed. GitOps applies the normalized URL through Go's HTTP transport. `socks5h` is unsupported.
 
 Git SSH uses in-process Go SSH but does not use `Config.ProxyFor` and currently supports direct connections only; SSH proxies, ProxyJump, and ProxyCommand are unsupported. GitOps does not parse general proxy subscription formats such as `ss://`, `vmess://`, `vless://`, `trojan://`, or Clash YAML.
 

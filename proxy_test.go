@@ -58,7 +58,8 @@ func TestProxyURLForPolicyDirectAndCustom(t *testing.T) {
 	}{
 		{name: "direct bypasses proxy", policy: directProxyPolicy()},
 		{name: "custom HTTP proxy", policy: sharedproxy.Policy{Mode: sharedproxy.ModeCustom, URL: "http://proxy.example.test:8080"}, want: "http://proxy.example.test:8080"},
-		{name: "custom SOCKS proxy", policy: sharedproxy.Policy{Mode: sharedproxy.ModeCustom, URL: "socks5h://proxy.example.test:1080"}, want: "socks5h://proxy.example.test:1080"},
+		{name: "custom SOCKS proxy", policy: sharedproxy.Policy{Mode: sharedproxy.ModeCustom, URL: "socks5://proxy.example.test:1080"}, want: "socks5://proxy.example.test:1080"},
+		{name: "SOCKS5H rejected", policy: sharedproxy.Policy{Mode: sharedproxy.ModeCustom, URL: "socks5h://proxy.example.test:1080"}, wantErr: true},
 		{name: "invalid mode", policy: sharedproxy.Policy{Mode: "invalid"}, wantErr: true},
 	}
 	for _, test := range tests {

@@ -141,7 +141,7 @@ Git 仓库操作由 go-git 和进程内 Go SSH 执行；不调用 system Git、O
 | `custom` | 使用策略中的代理 URL。 |
 | `direct` | 直连，不使用代理。 |
 
-代理 URL 支持 `http://`、`https://`、`socks5://` 和 `socks5h://`。ProcessKit 的 `processkit/proxy` 负责校验和规范化，并支持 SOCKS 分享链接，例如 `socks://dXNlcjpwYXNz@proxy.example:1080#work` 会规范化为 `socks5://user:pass@proxy.example:1080`。支持 Base64 编码的 `username:password` 凭据及可选的 `#标签`；标签会被移除。GitOps 使用 Go HTTP 传输应用规范化后的代理 URL。当前 Go HTTP 传输对 `socks5` 和 `socks5h` 使用相同处理方式。
+代理 URL 支持 `http://`、`https://`、`socks5://`。ProcessKit 的 `processkit/proxy` 负责校验和规范化，并支持 SOCKS 分享链接，例如 `socks://dXNlcjpwYXNz@proxy.example:1080#work` 会规范化为 `socks5://user:pass@proxy.example:1080`。支持 Base64 编码的 `username:password` 凭据及可选的 `#标签`；标签会被移除。GitOps 使用 Go HTTP 传输应用规范化后的代理 URL。`socks5h://` 不再支持。
 
 Git 的 SSH 传输由进程内 Go SSH 支持，但不经过 `Config.ProxyFor`，目前只支持直连；SSH 代理、ProxyJump 和 ProxyCommand 不受支持。GitOps 不解析 `ss://`、`vmess://`、`vless://`、`trojan://` 或 Clash YAML 等通用代理订阅格式。
 
