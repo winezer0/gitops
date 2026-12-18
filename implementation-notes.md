@@ -213,5 +213,5 @@
 
 ## Remove SOCKS5H proxy support
 
-- Uses local ProcessKit through go.mod replace. Explicit SOCKS5H inputs are rejected; HTTP, HTTPS, SOCKS5 and socks share links remain supported. Existing SOCKS5H configuration requires manual correction. System environment inheritance remains unchanged.
-- Verification: go test ./... passed with the local ProcessKit replacement.
+- Uses the published ProcessKit v0.2.4 module and removes the local `../processkit` replacement. Explicit SOCKS5H inputs are rejected; HTTP, HTTPS, SOCKS5 and socks share links remain supported. Existing SOCKS5H configuration requires manual correction. System environment inheritance remains unchanged.
+- Windows/amd64 verification passes: `go test ./...` (394 tests in 1 package), `go vet ./...`, and `go build ./...`. `go list -m` resolves ProcessKit v0.2.4 from the module cache without a replacement; race tests were not run.
