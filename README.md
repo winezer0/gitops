@@ -129,7 +129,7 @@ Go 引擎默认验证 HTTPS 证书，并要求显式配置 SSH 主机密钥信�
 | HTTPS | go-git | 用户名和 Token/密码 | 默认验证 TLS 证书 |
 | SSH | 进程内 Go SSH | 私钥字节或路径，可选口令 | 严格验证 `known_hosts` 或应用回调 |
 
-运行时不调用 system Git、OpenSSH 或 processkit。认证、主机校验、引用解析、网络、超时和取消错误会直接返回，不会通过其他引擎重试，避免掩盖凭证、主机校验或仓库权限问题。
+Git 仓库操作由 go-git 和进程内 Go SSH 执行；不调用 system Git、OpenSSH 或 ProcessKit 的进程执行能力。HTTP(S) 代理策略和 URL 规范化复用 `processkit/proxy`，实际代理路由由 GitOps 网络适配器执行。认证、主机校验、引用解析、网络、超时和取消错误会直接返回，不会通过其他引擎重试，避免掩盖凭证、主机校验或仓库权限问题。
 
 ## 进度、诊断和任务日志
 

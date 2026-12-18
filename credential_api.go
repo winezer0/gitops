@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	sharedproxy "github.com/winezer0/processkit/proxy"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -128,11 +129,11 @@ func (client *Client) testHTTPCredential(ctx context.Context, request Credential
 			return finish(CredentialStatusUnknown, ProfileAccessNotChecked, "git_credential_api_host_invalid", "api_host_validation", "Credential API host failed the server address safety check.", "Check the API host DNS result, allowlist, and SSRF protection settings.", false, err)
 		}
 	}
-	proxyURL, err := client.proxy(ctx, "https")
+	proxyPolicy, err := client.proxy(ctx, TransportHTTPS)
 	if err != nil {
 		return finish(CredentialStatusUnknown, ProfileAccessNotChecked, "git_proxy_failed", "proxy_connect", "The configured outbound proxy could not be loaded.", "Check the Git proxy settings and retry the credential test.", true, err)
 	}
-	transport, err := credentialHTTPTransport(proxyURL, client.config.CABundle)
+	transport, err := credentialHTTPTransport(proxyPolicy, client.config.CABundle)
 	if err != nil {
 		return finish(CredentialStatusUnknown, ProfileAccessNotChecked, "git_proxy_failed", "proxy_connect", "The configured outbound proxy could not be initialized.", "Check the Git proxy URL and retry the credential test.", false, err)
 	}
@@ -368,14 +369,14 @@ func sameHost(left, right string) bool {
 	return strings.EqualFold(normalizeHost(left), normalizeHost(right))
 }
 
-func credentialHTTPTransport(proxyURL string, caBundle []byte) (*http.Transport, error) {
+func credentialHTTPTransport(proxyPolicy sharedproxy.Policy, caBundle []byte) (*http.Transport, error) {
 	result := http.DefaultTransport.(*http.Transport).Clone()
-	if strings.TrimSpace(proxyURL) != "" {
-		parsed, err := url.Parse(proxyURL)
-		if err != nil || parsed.Hostname() == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") {
-			return nil, errors.New("invalid proxy URL")
-		}
-		result.Proxy = http.ProxyURL(parsed)
+	normalized, err := normalizeProxyPolicy(proxyPolicy)
+	if err != nil {
+		return nil, ErrProxy
+	}
+	result.Proxy = func(request *http.Request) (*url.URL, error) {
+		return proxyURLForPolicy(normalized, request)
 	}
 	if len(caBundle) > 0 {
 		roots, err := x509.SystemCertPool()

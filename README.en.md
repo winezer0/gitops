@@ -129,7 +129,7 @@ Pinned commits are fetched within the requested shallow depth. If the commit is 
 | HTTPS | go-git | Username and token/password | TLS certificates are verified by default |
 | SSH | In-process Go SSH | Private-key bytes or path, optional passphrase | Strict `known_hosts` or application callback |
 
-Runtime operations do not invoke system Git, OpenSSH, or processkit. Authentication, host verification, ref resolution, network, timeout, and cancellation errors are returned directly without retrying through another engine. This avoids masking credential, host-verification, or repository-permission failures.
+Git repository operations run through go-git and in-process Go SSH; GitOps does not invoke system Git, OpenSSH, or ProcessKit's process-execution APIs. HTTP(S) proxy policies and URL normalization reuse `processkit/proxy`, while GitOps' network adapter applies the resulting route. Authentication, host verification, ref resolution, network, timeout, and cancellation errors are returned directly without retrying through another engine. This avoids masking credential, host-verification, or repository-permission failures.
 
 ## Progress, diagnostics, and task logs
 

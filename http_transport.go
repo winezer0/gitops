@@ -3,10 +3,12 @@ package gitops
 import (
 	"context"
 	"net/http"
+	"net/url"
 
 	"github.com/go-git/go-git/v5/plumbing/transport"
 	transportclient "github.com/go-git/go-git/v5/plumbing/transport/client"
 	gitHTTP "github.com/go-git/go-git/v5/plumbing/transport/http"
+	sharedproxy "github.com/winezer0/processkit/proxy"
 )
 
 const gitOpsHTTPProtocolPrefix = "gitops+"
@@ -17,6 +19,7 @@ type gitHTTPRedirectPolicy struct {
 	allowedHosts []string
 	validateHost func(context.Context, string) error
 	originScheme string
+	proxyPolicy  sharedproxy.Policy
 }
 
 type gitOpsHTTPClient struct {
@@ -25,8 +28,10 @@ type gitOpsHTTPClient struct {
 }
 
 func init() {
+	httpTransport := http.DefaultTransport.(*http.Transport).Clone()
+	httpTransport.Proxy = gitHTTPProxy
 	delegate := gitHTTP.NewClientWithOptions(&http.Client{
-		Transport:     http.DefaultTransport,
+		Transport:     httpTransport,
 		CheckRedirect: validateGitHTTPRedirect,
 	}, &gitHTTP.ClientOptions{RedirectPolicy: gitHTTP.FollowInitialRedirects})
 	for _, protocol := range []string{TransportHTTP, TransportHTTPS} {
@@ -51,12 +56,24 @@ func httpEndpoint(endpoint *transport.Endpoint, protocol string) *transport.Endp
 	return &copy
 }
 
-func withGitHTTPRedirectPolicy(ctx context.Context, config Config, originScheme string) context.Context {
+func withGitHTTPRedirectPolicy(ctx context.Context, config Config, originScheme string, proxyPolicy sharedproxy.Policy) context.Context {
 	return context.WithValue(ctx, gitHTTPRedirectPolicyKey{}, gitHTTPRedirectPolicy{
 		allowedHosts: append([]string(nil), config.AllowedHosts...),
 		validateHost: config.ValidateHost,
 		originScheme: originScheme,
+		proxyPolicy:  proxyPolicy,
 	})
+}
+
+func gitHTTPProxy(request *http.Request) (*url.URL, error) {
+	if request == nil {
+		return nil, ErrProxy
+	}
+	policy, ok := request.Context().Value(gitHTTPRedirectPolicyKey{}).(gitHTTPRedirectPolicy)
+	if !ok {
+		return http.ProxyFromEnvironment(request)
+	}
+	return proxyURLForPolicy(policy.proxyPolicy, request)
 }
 
 func validateGitHTTPRedirect(request *http.Request, _ []*http.Request) error {

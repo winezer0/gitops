@@ -118,14 +118,14 @@ func TestValidateHostAllowsConfiguredHostnameOnCustomPort(t *testing.T) {
 func TestGoGitProbeCloneAndRefs(t *testing.T) {
 	remote := createBareFixture(t)
 	repository := Repository{URL: remote, Host: "local.test", Transport: "https"}
-	probe, err := (goGitEngine{}).Probe(context.Background(), repository, ProbeRequest{Ref: "v1"}, Credential{}, 0, "")
+	probe, err := (goGitEngine{}).Probe(context.Background(), repository, ProbeRequest{Ref: "v1"}, Credential{}, 0, directProxyPolicy())
 	if err != nil {
 		t.Fatal(err)
 	}
 	if probe.ResolvedRef != "v1" || probe.ResolvedCommit == "" {
 		t.Fatalf("unexpected probe result: %#v", probe)
 	}
-	defaultProbe, err := (goGitEngine{}).Probe(context.Background(), repository, ProbeRequest{}, Credential{}, 0, "")
+	defaultProbe, err := (goGitEngine{}).Probe(context.Background(), repository, ProbeRequest{}, Credential{}, 0, directProxyPolicy())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -136,7 +136,7 @@ func TestGoGitProbeCloneAndRefs(t *testing.T) {
 	if err := os.Mkdir(destination, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	cloned, err := (goGitEngine{}).Clone(context.Background(), repository, CloneRequest{URL: remote, Ref: "v1", Destination: destination}, Credential{}, 0, "")
+	cloned, err := (goGitEngine{}).Clone(context.Background(), repository, CloneRequest{URL: remote, Ref: "v1", Destination: destination}, Credential{}, 0, directProxyPolicy())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -150,7 +150,7 @@ func TestCheckoutAndValidateCheckout(t *testing.T) {
 	repository := Repository{URL: remote, Host: "local.test", Transport: "https"}
 	t.Run("go-git", func(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "checkout")
-		cloned, err := (goGitEngine{}).Clone(context.Background(), repository, CloneRequest{URL: remote, Destination: path}, Credential{}, 0, "")
+		cloned, err := (goGitEngine{}).Clone(context.Background(), repository, CloneRequest{URL: remote, Destination: path}, Credential{}, 0, directProxyPolicy())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -188,7 +188,7 @@ func TestCloneResolvesOlderCommitSHA(t *testing.T) {
 	if err := os.Mkdir(destination, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	result, err := (goGitEngine{}).Clone(context.Background(), repository, CloneRequest{URL: remote, Commit: oldCommit, Destination: destination}, Credential{}, 0, "")
+	result, err := (goGitEngine{}).Clone(context.Background(), repository, CloneRequest{URL: remote, Commit: oldCommit, Destination: destination}, Credential{}, 0, directProxyPolicy())
 	if err != nil {
 		t.Fatal(err)
 	}

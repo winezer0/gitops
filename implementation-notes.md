@@ -1,5 +1,12 @@
 # 实施记录
 
+## 统一 HTTP Git 代理策略（2026-12-18）
+
+- 将 `Config.ProxyFor` 从裸 URL 回调改为 ProcessKit 的 `proxy.Policy`；这是有意的公开 API 破坏性变更，调用方应统一返回已解析的 `system`、`custom` 或 `direct` 策略，GitOps 拒绝未解析的 `inherit`。回调为空时保留原有行为，使用进程代理环境；SSH 传输绕过 HTTP 代理策略。
+- go-git 的空 `ProxyOptions` 会隐式使用环境代理，因此不能表达 `direct`。GitOps 为受控 HTTP/HTTPS 协议克隆独立的 `http.Transport`，依据请求上下文选择 ProcessKit 校验后的自定义代理、`http.ProxyFromEnvironment`（含 `NO_PROXY`）或直连；没有修改全局默认传输。凭证 API 使用相同策略解析。
+- 自定义代理 URL 的格式校验和 SOCKS 分享链接归一化由 ProcessKit 提供；GitOps 仅负责把解析后的策略应用到 HTTP 请求。SSH 代理仍不在 GitOps 当前能力范围内。
+- 定向验收覆盖策略规范化、HTTP/SOCKS 自定义代理、`system` 环境代理及 `NO_PROXY`、`direct` 旁路、请求上下文传递和引用/克隆回归；不运行全量测试或 race 测试。
+
 ## Concurrent protocol discovery (2026-12-15)
 
 - `Config.ProbeTransportsFor` opts scheme-less URLs into protocol discovery. The application chooses permitted transports and resolves one credential for each repository protocol; HTTP requires explicit inclusion. Individual candidates disable transport fallback to avoid duplicate work or credential crossover.

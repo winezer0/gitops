@@ -1,29 +1,44 @@
 package gitops
 
 import (
-	"fmt"
+	"net/http"
 	"net/url"
-	"strings"
 
-	"github.com/go-git/go-git/v5/plumbing/transport"
+	sharedproxy "github.com/winezer0/processkit/proxy"
 )
 
-func parseProxyURL(value string) (transport.ProxyOptions, error) {
-	value = strings.TrimSpace(value)
-	if value == "" {
-		return transport.ProxyOptions{}, nil
+func normalizeProxyPolicy(policy sharedproxy.Policy) (sharedproxy.Policy, error) {
+	normalized, err := sharedproxy.Normalize(policy)
+	if err != nil || normalized.Mode == sharedproxy.ModeInherit {
+		return sharedproxy.Policy{}, ErrProxy
 	}
-	parsed, err := url.Parse(value)
-	if err != nil || parsed.Hostname() == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.RawQuery != "" || parsed.Fragment != "" || parsed.Path != "" && parsed.Path != "/" {
-		return transport.ProxyOptions{}, fmt.Errorf("invalid proxy URL")
+	return normalized, nil
+}
+
+func proxyURLForPolicy(policy sharedproxy.Policy, request *http.Request) (*url.URL, error) {
+	if request == nil || request.URL == nil {
+		return nil, ErrProxy
 	}
-	proxy := transport.ProxyOptions{URL: parsed.Scheme + "://" + parsed.Host}
-	if parsed.User != nil {
-		proxy.Username = parsed.User.Username()
-		proxy.Password, _ = parsed.User.Password()
+	normalized, err := normalizeProxyPolicy(policy)
+	if err != nil {
+		return nil, ErrProxy
 	}
-	if err := proxy.Validate(); err != nil {
-		return transport.ProxyOptions{}, fmt.Errorf("invalid proxy URL")
+	switch normalized.Mode {
+	case sharedproxy.ModeSystem:
+		proxyURL, err := http.ProxyFromEnvironment(request)
+		if err != nil {
+			return nil, ErrProxy
+		}
+		return proxyURL, nil
+	case sharedproxy.ModeDirect:
+		return nil, nil
+	case sharedproxy.ModeCustom:
+		proxyURL, err := url.Parse(normalized.URL)
+		if err != nil || proxyURL.Hostname() == "" {
+			return nil, ErrProxy
+		}
+		return proxyURL, nil
+	default:
+		return nil, ErrProxy
 	}
-	return proxy, nil
 }

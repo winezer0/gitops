@@ -6,6 +6,7 @@ import (
 	"errors"
 	"time"
 
+	sharedproxy "github.com/winezer0/processkit/proxy"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -112,7 +113,10 @@ type Config struct {
 	// FallbackGitTransportOnAuthFailure enables switching between HTTP(S) and SSH after authentication failures when alternate credentials are available.
 	FallbackGitTransportOnAuthFailure bool
 	ValidateHost                      func(context.Context, string) error
-	ProxyFor                          func(context.Context) (string, error)
+	// ProxyFor resolves the outbound proxy policy for HTTP Git operations.
+	// Inherit must be resolved by the caller before returning a policy. A nil
+	// callback uses process proxy environment variables; SSH operations bypass it.
+	ProxyFor func(context.Context) (sharedproxy.Policy, error)
 	// CABundle contains additional PEM certificates trusted for HTTPS operations.
 	CABundle []byte
 	// SSHKnownHostsFiles enables strict SSH host-key verification against these files.
@@ -367,6 +371,6 @@ type CheckoutResult struct {
 
 type engine interface {
 	Name() string
-	Probe(context.Context, Repository, ProbeRequest, Credential, time.Duration, string) (ProbeResult, error)
-	Clone(context.Context, Repository, CloneRequest, Credential, time.Duration, string) (CloneResult, error)
+	Probe(context.Context, Repository, ProbeRequest, Credential, time.Duration, sharedproxy.Policy) (ProbeResult, error)
+	Clone(context.Context, Repository, CloneRequest, Credential, time.Duration, sharedproxy.Policy) (CloneResult, error)
 }

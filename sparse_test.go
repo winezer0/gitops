@@ -39,7 +39,7 @@ func TestGoGitSparseCloneMaterializesSelectedDirectories(t *testing.T) {
 	}
 	result, err := (goGitEngine{}).Clone(context.Background(), Repository{URL: remote, Host: "local.test", Transport: "https"}, CloneRequest{
 		URL: remote, Destination: destination, Depth: 1, SparsePaths: []string{"advisories/github-reviewed"},
-	}, Credential{}, 0, "")
+	}, Credential{}, 0, directProxyPolicy())
 	if err != nil {
 		t.Fatal(err)
 	}

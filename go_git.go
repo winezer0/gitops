@@ -16,6 +16,7 @@ import (
 	"github.com/go-git/go-git/v5/plumbing/transport"
 	gitHTTP "github.com/go-git/go-git/v5/plumbing/transport/http"
 	gitSSH "github.com/go-git/go-git/v5/plumbing/transport/ssh"
+	sharedproxy "github.com/winezer0/processkit/proxy"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -28,15 +29,11 @@ type sshAuthEventSink struct {
 
 func (goGitEngine) Name() string { return "go-git" }
 
-func (engine goGitEngine) Probe(ctx context.Context, repository Repository, request ProbeRequest, credential Credential, timeout time.Duration, proxyURL string) (ProbeResult, error) {
+func (engine goGitEngine) Probe(ctx context.Context, repository Repository, request ProbeRequest, credential Credential, timeout time.Duration, proxyPolicy sharedproxy.Policy) (ProbeResult, error) {
 	if err := validateRequestedRef(request.Ref); err != nil {
 		return ProbeResult{}, err
 	}
-	ctx = withGitHTTPRedirectPolicy(ctx, engine.config, repository.Transport)
-	proxy, err := parseProxyURL(proxyURL)
-	if err != nil {
-		return ProbeResult{}, err
-	}
+	ctx = withGitHTTPRedirectPolicy(ctx, engine.config, repository.Transport, proxyPolicy)
 	auth, err := authMethod(repository, credential, engine.config, timeout, sshAuthEventSink{observer: request.OnEvent, operation: "probe"})
 	if err != nil {
 		return ProbeResult{}, err
@@ -46,7 +43,7 @@ func (engine goGitEngine) Probe(ctx context.Context, repository Repository, requ
 		return ProbeResult{}, err
 	}
 	remote := git.NewRemote(nil, &config.RemoteConfig{Name: "origin", URLs: []string{remoteURL}})
-	options := &git.ListOptions{Auth: auth, Timeout: int(timeout.Seconds()), PeelingOption: git.AppendPeeled, ProxyOptions: proxy, CABundle: engine.config.CABundle}
+	options := &git.ListOptions{Auth: auth, Timeout: int(timeout.Seconds()), PeelingOption: git.AppendPeeled, CABundle: engine.config.CABundle}
 	refs, err := remote.ListContext(ctx, options)
 	if err != nil {
 		return ProbeResult{}, err
@@ -61,18 +58,14 @@ func (engine goGitEngine) Probe(ctx context.Context, repository Repository, requ
 	return parseReferences(repository, request.Ref, []byte(output.String()), engine.Name())
 }
 
-func (engine goGitEngine) Clone(ctx context.Context, repository Repository, request CloneRequest, credential Credential, timeout time.Duration, proxyURL string) (cloneResult CloneResult, returnErr error) {
+func (engine goGitEngine) Clone(ctx context.Context, repository Repository, request CloneRequest, credential Credential, timeout time.Duration, proxyPolicy sharedproxy.Policy) (cloneResult CloneResult, returnErr error) {
 	if err := validateRequestedRef(request.Ref); err != nil {
 		return CloneResult{}, err
 	}
 	if request.Commit != "" && !isCommit(request.Commit) {
 		return CloneResult{}, ErrInvalidReference
 	}
-	ctx = withGitHTTPRedirectPolicy(ctx, engine.config, repository.Transport)
-	proxy, err := parseProxyURL(proxyURL)
-	if err != nil {
-		return CloneResult{}, err
-	}
+	ctx = withGitHTTPRedirectPolicy(ctx, engine.config, repository.Transport, proxyPolicy)
 	auth, err := authMethod(repository, credential, engine.config, timeout, sshAuthEventSink{observer: request.OnEvent, operation: "clone"})
 	if err != nil {
 		return CloneResult{}, err
@@ -99,14 +92,14 @@ func (engine goGitEngine) Clone(ctx context.Context, repository Repository, requ
 	if callback := request.OnProgress; callback != nil {
 		request.OnProgress = func(event ProgressEvent) { observerMu.Lock(); defer observerMu.Unlock(); callback(event) }
 	}
-	options := &git.CloneOptions{URL: remoteURL, Auth: auth, Depth: depth, NoCheckout: true, RecurseSubmodules: git.NoRecurseSubmodules, Tags: git.NoTags, SingleBranch: commit == "" || (request.Ref != "" && !isCommit(request.Ref)), ProxyOptions: proxy, CABundle: engine.config.CABundle}
+	options := &git.CloneOptions{URL: remoteURL, Auth: auth, Depth: depth, NoCheckout: true, RecurseSubmodules: git.NoRecurseSubmodules, Tags: git.NoTags, SingleBranch: commit == "" || (request.Ref != "" && !isCommit(request.Ref)), CABundle: engine.config.CABundle}
 	if request.OnProgress != nil || request.OnEvent != nil {
 		options.Progress = &progressWriter{engine: engine.Name(), operation: "clone", callback: request.OnProgress, observer: request.OnEvent}
 	}
 	// A caller may pin the probed branch tip. Keep that common path narrow,
 	// while retaining historical-commit retrieval when no advertised tip matches.
 	if commit != "" && request.Ref == "" {
-		refs, err := git.NewRemote(nil, &config.RemoteConfig{Name: "origin", URLs: []string{remoteURL}}).ListContext(ctx, &git.ListOptions{Auth: auth, Timeout: int(timeout.Seconds()), ProxyOptions: proxy, CABundle: engine.config.CABundle})
+		refs, err := git.NewRemote(nil, &config.RemoteConfig{Name: "origin", URLs: []string{remoteURL}}).ListContext(ctx, &git.ListOptions{Auth: auth, Timeout: int(timeout.Seconds()), CABundle: engine.config.CABundle})
 		if err != nil {
 			return CloneResult{}, err
 		}
@@ -120,7 +113,7 @@ func (engine goGitEngine) Clone(ctx context.Context, repository Repository, requ
 	}
 	if request.Ref != "" && !isCommit(request.Ref) {
 		options.ReferenceName = plumbing.NewBranchReferenceName(request.Ref)
-		refs, err := git.NewRemote(nil, &config.RemoteConfig{Name: "origin", URLs: []string{remoteURL}}).ListContext(ctx, &git.ListOptions{Auth: options.Auth, Timeout: int(timeout.Seconds()), PeelingOption: git.AppendPeeled, ProxyOptions: proxy, CABundle: engine.config.CABundle})
+		refs, err := git.NewRemote(nil, &config.RemoteConfig{Name: "origin", URLs: []string{remoteURL}}).ListContext(ctx, &git.ListOptions{Auth: options.Auth, Timeout: int(timeout.Seconds()), PeelingOption: git.AppendPeeled, CABundle: engine.config.CABundle})
 		if err != nil {
 			return CloneResult{}, err
 		}
@@ -174,7 +167,7 @@ func (engine goGitEngine) Clone(ctx context.Context, repository Repository, requ
 			}
 			fetchErr := remote.FetchContext(ctx, &git.FetchOptions{
 				RemoteName: "origin", RefSpecs: []config.RefSpec{config.RefSpec("+" + commit + ":refs/gitops/commit")},
-				Depth: depth, Auth: auth, CABundle: engine.config.CABundle, ProxyOptions: proxy, Tags: git.NoTags,
+				Depth: depth, Auth: auth, CABundle: engine.config.CABundle, Tags: git.NoTags,
 			})
 			if fetchErr != nil && !errors.Is(fetchErr, git.NoErrAlreadyUpToDate) {
 				return CloneResult{}, fmt.Errorf("%w: %v", ErrCommitUnavailableAtDepth, fetchErr)

@@ -121,7 +121,7 @@ func TestIndexProgressUsesConfiguredIntervalAndStopsOnClose(t *testing.T) {
 func TestDefaultCloneOnlyFetchesDefaultBranch(t *testing.T) {
 	remote := createBareFixture(t)
 	destination := filepath.Join(t.TempDir(), "clone")
-	_, err := (goGitEngine{}).Clone(context.Background(), Repository{URL: remote, Host: "local.test", Transport: "https"}, CloneRequest{Destination: destination}, Credential{}, time.Minute, "")
+	_, err := (goGitEngine{}).Clone(context.Background(), Repository{URL: remote, Host: "local.test", Transport: "https"}, CloneRequest{Destination: destination}, Credential{}, time.Minute, directProxyPolicy())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -131,7 +131,7 @@ func TestDefaultCloneOnlyFetchesDefaultBranch(t *testing.T) {
 	}
 	commit := strings.TrimSpace(string(runGitOutput(t, "-C", destination, "rev-parse", "HEAD")))
 	pinned := filepath.Join(t.TempDir(), "pinned")
-	_, err = (goGitEngine{}).Clone(context.Background(), Repository{URL: remote, Host: "local.test", Transport: "https"}, CloneRequest{Destination: pinned, Commit: commit}, Credential{}, time.Minute, "")
+	_, err = (goGitEngine{}).Clone(context.Background(), Repository{URL: remote, Host: "local.test", Transport: "https"}, CloneRequest{Destination: pinned, Commit: commit}, Credential{}, time.Minute, directProxyPolicy())
 	if err != nil {
 		t.Fatal(err)
 	}

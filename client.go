@@ -11,6 +11,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	sharedproxy "github.com/winezer0/processkit/proxy"
 )
 
 // NewClient validates configuration and creates a Git operation client.
@@ -63,17 +65,17 @@ func (client *Client) Probe(ctx context.Context, request ProbeRequest) (ProbeRes
 		repositoryHint, _ := ParseURL(request.URL)
 		return client.probeFailure(ProbeResult{}, err, "host_validation", repositoryHint, request.Ref, timeout, started, request.OnEvent)
 	}
-	proxyURL, err := client.proxy(ctx, repository.Transport)
+	proxyPolicy, err := client.proxy(ctx, repository.Transport)
 	if err != nil {
 		return client.probeFailure(ProbeResult{}, err, "network_setup", repository, request.Ref, timeout, started, request.OnEvent)
 	}
-	result, repository, credential, err := client.probeWithSuffix(ctx, repository, request, credential, proxyURL)
+	result, repository, credential, err := client.probeWithSuffix(ctx, repository, request, credential, proxyPolicy)
 	if err != nil {
 		if client.shouldFallbackSSH(repository, credential, err) && ctx.Err() == nil {
 			httpStatusCode := httpStatusCodeFromError(err)
 			sshRepository, sshCredential, fallbackErr := client.prepareSSHFallback(ctx, repository, credential, request.Credential)
 			if fallbackErr == nil {
-				result, sshRepository, sshCredential, fallbackErr = client.probeWithSuffix(ctx, sshRepository, request, sshCredential, "")
+				result, sshRepository, sshCredential, fallbackErr = client.probeWithSuffix(ctx, sshRepository, request, sshCredential, sharedproxy.Policy{Mode: sharedproxy.ModeDirect})
 			}
 			if fallbackErr != nil {
 				err = fallbackFailure(err, fallbackErr, repository, request.Ref, timeout, time.Since(started))
@@ -88,10 +90,10 @@ func (client *Client) Probe(ctx context.Context, request ProbeRequest) (ProbeRes
 			httpStatusCode := httpStatusCodeFromError(err)
 			httpsRepository, httpsCredential, fallbackErr := client.prepareHTTPSFallback(ctx, repository, request.Credential)
 			if fallbackErr == nil {
-				proxyURL, fallbackErr = client.proxy(ctx, httpsRepository.Transport)
+				proxyPolicy, fallbackErr = client.proxy(ctx, httpsRepository.Transport)
 			}
 			if fallbackErr == nil {
-				result, httpsRepository, httpsCredential, fallbackErr = client.probeWithSuffix(ctx, httpsRepository, request, httpsCredential, proxyURL)
+				result, httpsRepository, httpsCredential, fallbackErr = client.probeWithSuffix(ctx, httpsRepository, request, httpsCredential, proxyPolicy)
 			}
 			if fallbackErr != nil {
 				err = httpsFallbackFailure(err, fallbackErr, repository, request.Ref, timeout, time.Since(started), TransportHTTPS)
@@ -543,11 +545,11 @@ func withinRoot(root, path string) error {
 }
 
 func (client *Client) clone(ctx context.Context, repository Repository, request CloneRequest, credential Credential) (CloneResult, error) {
-	proxyURL, err := client.proxy(ctx, repository.Transport)
+	proxyPolicy, err := client.proxy(ctx, repository.Transport)
 	if err != nil {
 		return CloneResult{}, err
 	}
-	return (goGitEngine{config: client.config}).Clone(ctx, repository, request, credential, client.requestTimeout(request.Timeout), proxyURL)
+	return (goGitEngine{config: client.config}).Clone(ctx, repository, request, credential, client.requestTimeout(request.Timeout), proxyPolicy)
 }
 
 func (client *Client) requestTimeout(requested time.Duration) time.Duration {
@@ -557,20 +559,22 @@ func (client *Client) requestTimeout(requested time.Duration) time.Duration {
 	return client.config.Timeout
 }
 
-func (client *Client) proxy(ctx context.Context, transport string) (string, error) {
-	if transport == "ssh" || client.config.ProxyFor == nil {
-		return "", nil
+func (client *Client) proxy(ctx context.Context, transport string) (sharedproxy.Policy, error) {
+	if transport == TransportSSH {
+		return sharedproxy.Policy{Mode: sharedproxy.ModeDirect}, nil
+	}
+	if client.config.ProxyFor == nil {
+		return sharedproxy.Policy{Mode: sharedproxy.ModeSystem}, nil
 	}
 	value, err := client.config.ProxyFor(ctx)
 	if err != nil {
-		return "", ErrProxy
+		return sharedproxy.Policy{}, ErrProxy
 	}
-	if strings.TrimSpace(value) != "" {
-		if _, err := parseProxyURL(value); err != nil {
-			return "", ErrProxy
-		}
+	normalized, err := normalizeProxyPolicy(value)
+	if err != nil {
+		return sharedproxy.Policy{}, ErrProxy
 	}
-	return strings.TrimSpace(value), nil
+	return normalized, nil
 }
 
 func (client *Client) probeFailure(result ProbeResult, err error, phase string, repository Repository, ref string, timeout time.Duration, started time.Time, observer func(OperationEvent)) (ProbeResult, error) {

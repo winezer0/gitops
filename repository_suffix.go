@@ -8,6 +8,7 @@ import (
 	"time"
 
 	gitTransport "github.com/go-git/go-git/v5/plumbing/transport"
+	sharedproxy "github.com/winezer0/processkit/proxy"
 )
 
 // gitSuffixCandidate is considered only after a remote reference failure.
@@ -39,14 +40,14 @@ func gitSuffixCandidate(repository Repository, err error) string {
 	return parsed.String()
 }
 
-func (client *Client) probeWithSuffix(ctx context.Context, repository Repository, request ProbeRequest, credential Credential, proxyURL string) (ProbeResult, Repository, Credential, error) {
+func (client *Client) probeWithSuffix(ctx context.Context, repository Repository, request ProbeRequest, credential Credential, proxyPolicy sharedproxy.Policy) (ProbeResult, Repository, Credential, error) {
 	started := time.Now()
 	timeout := client.requestTimeout(request.Timeout)
-	result, err := (goGitEngine{config: client.config}).Probe(ctx, repository, request, credential, timeout, proxyURL)
+	result, err := (goGitEngine{config: client.config}).Probe(ctx, repository, request, credential, timeout, proxyPolicy)
 	if candidate := gitSuffixCandidate(repository, err); candidate != "" && ctx.Err() == nil {
 		alternate, alternateCredential, prepareErr := client.prepare(ctx, candidate, request.Credential)
 		if prepareErr == nil {
-			alternateResult, alternateErr := (goGitEngine{config: client.config}).Probe(ctx, alternate, request, alternateCredential, timeout, proxyURL)
+			alternateResult, alternateErr := (goGitEngine{config: client.config}).Probe(ctx, alternate, request, alternateCredential, timeout, proxyPolicy)
 			repository, credential, result, err = alternate, alternateCredential, alternateResult, alternateErr
 			if alternateErr == nil {
 				result.Diagnostic = &Diagnostic{Code: "git_repository_suffix_applied", Phase: "reference_lookup", Message: "Repository references were found after adding the .git suffix.", Recommendation: "Use the verified repository URL shown in this result.", Host: repository.Host, Transport: repository.Transport, Duration: time.Since(started), Timeout: timeout}

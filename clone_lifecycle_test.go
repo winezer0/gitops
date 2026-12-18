@@ -393,7 +393,7 @@ func TestClonePhaseCancellationReleasesFiles(t *testing.T) {
 				if event.Phase == phase {
 					cancel()
 				}
-			}}, Credential{}, time.Second, "")
+			}}, Credential{}, time.Second, directProxyPolicy())
 			var operation *OperationError
 			if !errors.Is(err, context.Canceled) || !errors.As(err, &operation) || operation.Diagnostic.Phase != phase {
 				t.Fatalf("wrong cancellation: %v", err)

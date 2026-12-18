@@ -21,7 +21,7 @@ func TestReferenceAndCloneMatrixForGoGit(t *testing.T) {
 	for _, test := range engines {
 		t.Run(test.name, func(t *testing.T) {
 			repository := Repository{URL: remote, Host: "local.test", Transport: "https"}
-			defaultProbe, err := test.engine.Probe(context.Background(), repository, ProbeRequest{}, Credential{}, 0, "")
+			defaultProbe, err := test.engine.Probe(context.Background(), repository, ProbeRequest{}, Credential{}, 0, directProxyPolicy())
 			if err != nil {
 				t.Fatalf("default-branch probe failed: %v", err)
 			}
@@ -38,7 +38,7 @@ func TestReferenceAndCloneMatrixForGoGit(t *testing.T) {
 				{requested: "feature", resolved: "feature"},
 				{requested: "v1", resolved: "v1"},
 			} {
-				probe, err := test.engine.Probe(context.Background(), repository, ProbeRequest{Ref: reference.requested}, Credential{}, 0, "")
+				probe, err := test.engine.Probe(context.Background(), repository, ProbeRequest{Ref: reference.requested}, Credential{}, 0, directProxyPolicy())
 				if err != nil {
 					t.Fatalf("probe ref %q failed: %v", reference.requested, err)
 				}
@@ -52,7 +52,7 @@ func TestReferenceAndCloneMatrixForGoGit(t *testing.T) {
 				}
 				clone, err := test.engine.Clone(context.Background(), repository, CloneRequest{
 					URL: remote, Ref: reference.requested, Destination: destination,
-				}, Credential{}, 0, "")
+				}, Credential{}, 0, directProxyPolicy())
 				if err != nil {
 					t.Fatalf("clone ref %q failed: %v", reference.requested, err)
 				}
@@ -61,14 +61,14 @@ func TestReferenceAndCloneMatrixForGoGit(t *testing.T) {
 				}
 			}
 
-			commitProbe, err := test.engine.Probe(context.Background(), repository, ProbeRequest{Ref: mainCommit}, Credential{}, 0, "")
+			commitProbe, err := test.engine.Probe(context.Background(), repository, ProbeRequest{Ref: mainCommit}, Credential{}, 0, directProxyPolicy())
 			if err != nil {
 				t.Fatalf("commit probe failed: %v", err)
 			}
 			if commitProbe.ResolvedCommit != mainCommit || commitProbe.CommitValidationDeferred {
 				t.Fatalf("commit probe result = %#v", commitProbe)
 			}
-			invalidProbe, err := test.engine.Probe(context.Background(), repository, ProbeRequest{Ref: "missing-ref"}, Credential{}, 0, "")
+			invalidProbe, err := test.engine.Probe(context.Background(), repository, ProbeRequest{Ref: "missing-ref"}, Credential{}, 0, directProxyPolicy())
 			if !errors.Is(err, ErrInvalidReference) || invalidProbe.ResolvedRef != "missing-ref" {
 				t.Fatalf("missing-ref probe = %#v, %v", invalidProbe, err)
 			}

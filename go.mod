@@ -7,6 +7,7 @@ require (
 	github.com/go-git/go-git/v5 v5.19.4
 	github.com/kevinburke/ssh_config v1.2.0
 	github.com/skeema/knownhosts v1.3.1
+	github.com/winezer0/processkit v0.2.3
 	golang.org/x/crypto v0.59.0
 )
 
