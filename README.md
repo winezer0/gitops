@@ -129,7 +129,21 @@ Go 引擎默认验证 HTTPS 证书，并要求显式配置 SSH 主机密钥信�
 | HTTPS | go-git | 用户名和 Token/密码 | 默认验证 TLS 证书 |
 | SSH | 进程内 Go SSH | 私钥字节或路径，可选口令 | 严格验证 `known_hosts` 或应用回调 |
 
-Git 仓库操作由 go-git 和进程内 Go SSH 执行；不调用 system Git、OpenSSH 或 ProcessKit 的进程执行能力。HTTP(S) 代理策略和 URL 规范化复用 `processkit/proxy`，实际代理路由由 GitOps 网络适配器执行。认证、主机校验、引用解析、网络、超时和取消错误会直接返回，不会通过其他引擎重试，避免掩盖凭证、主机校验或仓库权限问题。
+Git 仓库操作由 go-git 和进程内 Go SSH 执行；不调用 system Git、OpenSSH 或 ProcessKit 的进程执行能力。认证、主机校验、引用解析、网络、超时和取消错误会直接返回，不会通过其他引擎重试，避免掩盖凭证、主机校验或仓库权限问题。
+
+### 出站代理支持
+
+`Config.ProxyFor` 为 HTTP(S) Git 操作及服务商凭证 API 请求提供代理策略。未设置回调时使用进程的 HTTP 代理环境变量；设置回调后，返回的策略必须是已解析的 `system`、`custom` 或 `direct`。`inherit` 必须由调用方先解析。
+
+| 模式 | 行为 |
+| --- | --- |
+| `system` | 使用 Go HTTP 代理环境变量，并遵守 `NO_PROXY`。 |
+| `custom` | 使用策略中的代理 URL。 |
+| `direct` | 直连，不使用代理。 |
+
+代理 URL 支持 `http://`、`https://`、`socks5://` 和 `socks5h://`。ProcessKit 的 `processkit/proxy` 负责校验和规范化，并支持 SOCKS 分享链接，例如 `socks://dXNlcjpwYXNz@proxy.example:1080#work` 会规范化为 `socks5://user:pass@proxy.example:1080`。支持 Base64 编码的 `username:password` 凭据及可选的 `#标签`；标签会被移除。GitOps 使用 Go HTTP 传输应用规范化后的代理 URL。当前 Go HTTP 传输对 `socks5` 和 `socks5h` 使用相同处理方式。
+
+Git 的 SSH 传输由进程内 Go SSH 支持，但不经过 `Config.ProxyFor`，目前只支持直连；SSH 代理、ProxyJump 和 ProxyCommand 不受支持。GitOps 不解析 `ss://`、`vmess://`、`vless://`、`trojan://` 或 Clash YAML 等通用代理订阅格式。
 
 ## 进度、诊断和任务日志
 
