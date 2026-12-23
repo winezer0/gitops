@@ -1,5 +1,14 @@
 # GitOps
 
+## Ordered protocol discovery
+
+Set `Config.DiscoverTransports: true` to make `Probe` and `Clone` execute the same ordered access plan, including explicit HTTPS and SSH URLs. Configured host credentials precede defaults; within each scope the input protocol comes first. With `StrictCredentialScopes`, a host identity shadows the default for the same protocol. Configured failures never fall through to local identities.
+
+When no scoped identity applies, the input protocol is tried first, followed by HTTPS/SSH (or the protocols supplied by `ProbeTransportsFor`). Explicit HTTP stays HTTP. Cross-protocol custom ports are not guessed. Success stops the plan; all candidates share the request timeout. Authentication/repository-access errors permit another candidate; network errors permit another unconfigured candidate. Proxy configuration, certificate validation, SSH trust, ref, filesystem, cancellation and total-timeout errors stop execution. Nested implicit transport fallback is disabled inside this plan.
+
+Both result types expose `Attempts`; failures retain safe summaries and original causes. Clone candidates retain ref/commit and limits, and reuse the existing isolated staging/cleanup lifecycle. Leave `DiscoverTransports` unset to retain the earlier concurrent shorthand discovery behavior.
+
+
 配置 `Config.ProbeTransportsFor` 可为无协议地址启用并发协议探测：回调返回允许的协议（HTTP 必须显式加入），每个候选通过 `CredentialForRepository` 获取独立凭证。首个成功读取指定引用的候选立即返回并取消其余探测，不等待其超时或清理；所有候选共用请求超时，并受全局 32、每主机 4 的连接限制。`ProbeResult.Attempts` 返回各协议状态，`Repository.URL` 返回实际成功地址；`Clone` 使用相同逻辑和选定地址。克隆前探测由 `Config.ProbeTimeout` 限制，默认 15 秒。未配置此回调时保留下面的默认行为。
 
 无协议仓库地址默认使用 HTTPS。`Client.Probe` 和 `Client.Clone` 可从 `Credential.HTTPTransport` 读取主机的 HTTP/HTTPS 偏好；显式地址协议始终优先。该偏好也用于默认凭证 API；满足原有条件的 SSH 回退固定使用 HTTPS，显式 `APIURL` 保持自身协议。未配置偏好时继续使用 HTTPS。

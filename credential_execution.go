@@ -2,6 +2,8 @@ package gitops
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -51,19 +53,22 @@ func executeCredentialPlan[T any](ctx context.Context, execution credentialExecu
 		client.credentialOwner = execution.Client
 		client.config.CredentialsByHost = nil
 		client.config.DefaultCredentials = nil
-		if candidate.Credential != nil {
-			client.config.DiscoverSSHKeys = false
+		client.config.DiscoverTransports = false
+		if candidate.Credential != nil || execution.Client.config.DiscoverTransports {
+			if candidate.Credential != nil {
+				client.config.DiscoverSSHKeys = false
+			}
 			client.config.FallbackGitTransportOnAuthFailure = false
 			client.config.ProbeTransportsFor = nil
 		}
 
 		emitAuthDiagnostic(execution.OnEvent, DiagnosticCredentialAttempt, fmt.Sprintf("Trying %s using %s.", candidate.Transport, candidate.Source))
 		value, err = run(ctx, &client, candidate)
-		if candidate.Credential == nil {
+		if candidate.Credential == nil && !execution.Client.config.DiscoverTransports {
 			return value, attempts, err
 		}
 		diagnostic := attemptDiagnostic(err)
-		attempts = append(attempts, ProbeAttempt{URL: candidate.URL, Transport: string(candidate.Transport), Succeeded: err == nil, Diagnostic: diagnostic})
+		attempts = append(attempts, ProbeAttempt{CredentialSource: candidate.Source, URL: candidate.URL, Transport: string(candidate.Transport), Succeeded: err == nil, Diagnostic: diagnostic})
 		if err == nil {
 			emitAuthDiagnostic(execution.OnEvent, DiagnosticCredentialSuccess, fmt.Sprintf("Repository access succeeded over %s using %s.", candidate.Transport, candidate.Source))
 			return value, attempts, nil
@@ -72,7 +77,7 @@ func executeCredentialPlan[T any](ctx context.Context, execution credentialExecu
 		summary := fmt.Sprintf("%d. %s (%s): %s", len(attempts), candidate.Source, candidate.Transport, diagnostic.Message)
 		summaries = append(summaries, summary)
 		emitAuthDiagnostic(execution.OnEvent, DiagnosticCredentialFailure, summary)
-		if !canTryNextCredential(err) || ctx.Err() != nil {
+		if !canTryNextCandidate(err, candidate) || ctx.Err() != nil {
 			break
 		}
 	}
@@ -86,12 +91,18 @@ func executeCredentialPlan[T any](ctx context.Context, execution credentialExecu
 	return value, attempts, &OperationError{Kind: kind, Retryable: diagnostic.Retryable, Cause: errors.Join(failures...), Diagnostic: &diagnostic}
 }
 
-func canTryNextCredential(err error) bool {
-	// Local file and host-key errors are terminal, not identity rejection.
-	for _, terminal := range []error{context.Canceled, context.DeadlineExceeded, fs.ErrNotExist, ErrInvalidReference, ErrNoReferences, ErrHostNotAllowed, ErrSSHHostKeyChanged, ErrSSHHostKeyNotTrusted, ErrSSHHostKeyTrustNotConfigured, ErrSSHHostKeyStoreFailed} {
+func terminalCandidateError(err error) bool {
+	for _, terminal := range []error{context.Canceled, context.DeadlineExceeded, fs.ErrNotExist, ErrInvalidReference, ErrNoReferences, ErrHostNotAllowed, ErrSSHHostKeyChanged, ErrSSHHostKeyNotTrusted, ErrSSHHostKeyTrustNotConfigured, ErrSSHHostKeyStoreFailed, ErrProxy} {
 		if errors.Is(err, terminal) {
-			return false
+			return true
 		}
+	}
+	return false
+}
+
+func canTryNextCredential(err error) bool {
+	if terminalCandidateError(err) {
+		return false
 	}
 	switch ErrorKind(ErrorCode(err)) {
 	case ErrorAuthentication, ErrorCredentialMissing, ErrorNotFound:
@@ -164,10 +175,29 @@ func (client *Client) probeConfigured(ctx context.Context, request ProbeRequest)
 }
 
 func (client *Client) cloneConfigured(ctx context.Context, request CloneRequest) (CloneResult, error) {
-	result, _, err := executeCredentialPlan(ctx, credentialExecution{Client: client, URL: request.URL, Timeout: client.requestTimeout(request.Timeout), OnEvent: request.OnEvent}, func(ctx context.Context, inner *Client, candidate CredentialAttempt) (CloneResult, error) {
+	result, attempts, err := executeCredentialPlan(ctx, credentialExecution{Client: client, URL: request.URL, Timeout: client.requestTimeout(request.Timeout), OnEvent: request.OnEvent}, func(ctx context.Context, inner *Client, candidate CredentialAttempt) (CloneResult, error) {
 		next := request
 		next.URL, next.Credential = candidate.URL, candidate.Credential
 		return inner.Clone(ctx, next)
 	})
+	result.Attempts = attempts
 	return result, err
+}
+
+func canTryNextCandidate(err error, candidate CredentialAttempt) bool {
+	var unknown x509.UnknownAuthorityError
+	var hostname x509.HostnameError
+	var invalid x509.CertificateInvalidError
+	var verification *tls.CertificateVerificationError
+	if terminalCandidateError(err) {
+		return false
+	}
+	if errors.As(err, &unknown) || errors.As(err, &hostname) || errors.As(err, &invalid) || errors.As(err, &verification) {
+		return false
+	}
+	if canTryNextCredential(err) {
+		return true
+	}
+	// Network failures may be protocol-specific, but never bypass terminal trust errors.
+	return candidate.Credential == nil && ErrorKind(ErrorCode(err)) == ErrorNetwork && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded)
 }

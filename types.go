@@ -138,6 +138,9 @@ type Config struct {
 	MaxSSHIdentityFiles int
 	// CredentialForRepository resolves credentials using the normalized repository protocol, host, port, and path.
 	CredentialForRepository func(Repository) (Credential, error)
+	// DiscoverTransports enables ordered protocol discovery for unconfigured repositories.
+	// Probe and Clone share the plan; configured identities never fall through to local identities.
+	DiscoverTransports bool
 	// ProbeTransportsFor enables concurrent discovery for scheme-less URLs only.
 	// Return distinct allowed transports; HTTP must be explicitly included by policy.
 	// Each candidate resolves its own credential and never falls back to another transport.
@@ -201,10 +204,12 @@ type ProbeResult struct {
 
 // ProbeAttempt describes one discovery candidate without exposing credentials.
 type ProbeAttempt struct {
-	URL        string
-	Transport  string
-	Succeeded  bool
-	Diagnostic *Diagnostic
+	// CredentialSource identifies the scope, never the credential contents.
+	CredentialSource string
+	URL              string
+	Transport        string
+	Succeeded        bool
+	Diagnostic       *Diagnostic
 }
 
 type CloneRequest struct {
@@ -239,6 +244,8 @@ type ProgressEvent struct {
 }
 
 type CloneResult struct {
+	// Attempts records ordered repository access candidates without credentials.
+	Attempts     []ProbeAttempt
 	Incomplete   bool
 	SkippedPaths []string
 	Repository   Repository

@@ -93,6 +93,9 @@ func (client *Client) PlanCredentials(raw string) ([]CredentialAttempt, error) {
 	if configured {
 		return nil, fmt.Errorf("%w: configured credentials cannot be applied to this repository URL; use an explicit matching protocol URL. %s", ErrCredentialNotConfigured, strings.Join(conversionErrors, "; "))
 	}
+	if config.DiscoverTransports {
+		return client.localTransportPlan(repository)
+	}
 	return []CredentialAttempt{{URL: input, Transport: repository.Transport, Source: CredentialSourceLocal}}, nil
 }
 
@@ -190,4 +193,37 @@ func validateProtocolCredentials(credentials ProtocolCredentials) error {
 		}
 	}
 	return nil
+}
+
+// localTransportPlan preserves input protocol priority and never guesses custom ports.
+func (client *Client) localTransportPlan(repository Repository) ([]CredentialAttempt, error) {
+	protocols := []string{TransportHTTPS, TransportSSH}
+	if client.config.ProbeTransportsFor != nil {
+		var err error
+		protocols, err = client.config.ProbeTransportsFor(repository)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if repository.Transport == TransportHTTP {
+		protocols = []string{TransportHTTP}
+	}
+	ordered := append([]string{repository.Transport}, protocols...)
+	seen := make(map[string]bool)
+	var plan []CredentialAttempt
+	for _, protocol := range ordered {
+		if seen[protocol] {
+			continue
+		}
+		seen[protocol] = true
+		if protocol != TransportHTTPS && protocol != TransportSSH && protocol != TransportHTTP {
+			return nil, ErrUnsupportedTransport
+		}
+		candidateURL, err := credentialURL(repository, protocol)
+		if err != nil {
+			continue
+		}
+		plan = append(plan, CredentialAttempt{URL: candidateURL, Transport: protocol, Source: CredentialSourceLocal})
+	}
+	return plan, nil
 }

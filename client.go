@@ -43,7 +43,7 @@ func NewClient(config Config) (*Client, error) {
 
 // Probe reads a repository's advertised references and resolves an optional ref.
 func (client *Client) Probe(ctx context.Context, request ProbeRequest) (ProbeResult, error) {
-	if request.Credential == nil && client.hasCredentialScopes() && request.Timeout >= 0 {
+	if request.Credential == nil && (client.hasCredentialScopes() || client.config.DiscoverTransports) && request.Timeout >= 0 {
 		return client.probeConfigured(ctx, request)
 	}
 	if client.config.ProbeTransportsFor != nil && isShorthandHTTPURL(request.URL) {
@@ -120,7 +120,7 @@ func (client *Client) Probe(ctx context.Context, request ProbeRequest) (ProbeRes
 
 // Clone creates a working copy and checks out the requested branch, tag, or commit.
 func (client *Client) Clone(ctx context.Context, request CloneRequest) (cloneResult CloneResult, returnErr error) {
-	if request.Credential == nil && client.hasCredentialScopes() && request.Timeout >= 0 {
+	if request.Credential == nil && (client.hasCredentialScopes() || client.config.DiscoverTransports) && request.Timeout >= 0 {
 		return client.cloneConfigured(ctx, request)
 	}
 	started := time.Now()

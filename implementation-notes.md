@@ -215,3 +215,11 @@
 
 - Uses the published ProcessKit v0.2.4 module and removes the local `../processkit` replacement. Explicit SOCKS5H inputs are rejected; HTTP, HTTPS, SOCKS5 and socks share links remain supported. Existing SOCKS5H configuration requires manual correction. System environment inheritance remains unchanged.
 - Windows/amd64 verification passes: `go test ./...` (394 tests in 1 package), `go vet ./...`, and `go build ./...`. `go list -m` resolves ProcessKit v0.2.4 from the module cache without a replacement; race tests were not run.
+
+## Unified ordered protocol discovery (2026-12-23)
+
+- Explicit HTTPS cloning did not share TanSpec's probe-only scheme stripping/SSH retry. Added opt-in Config.DiscoverTransports and reused the existing credential plan executor for Probe and Clone, rather than enabling a competing implicit fallback policy.
+- Configured identities retain host/default ordering and strict protocol scope. Only an unconfigured plan discovers local identities; input protocol is first, custom ports are not converted, and explicit HTTP does not introduce other protocols.
+- CloneResult now retains safe Attempts. Candidates share the total deadline, preserve pinned commits and clone options, and use existing staging cleanup. Proxy/TLS/SSH trust failures are terminal.
+- Targeted credential/ordering/clone/fallback tests passed (44.6% whole-package statement coverage for the selected subset); go vet passed. Full-suite and race execution were not requested.
+- Paired TanSpec live acceptance used the original HTTPS URL with no configured credential and the user's id_rsa: HTTPS failed, SSH resolved and cloned commit 7b6803b82c7306176fc682b04615e170387d9d82; SSH-updated input used one SSH candidate. Temporary checkout/config directories were removed by test cleanup.

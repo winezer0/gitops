@@ -1,5 +1,14 @@
 # GitOps
 
+## Ordered protocol discovery
+
+Set `Config.DiscoverTransports: true` to make `Probe` and `Clone` execute the same ordered access plan, including explicit HTTPS and SSH URLs. Configured host credentials precede defaults; within each scope the input protocol comes first. With `StrictCredentialScopes`, a host identity shadows the default for the same protocol. Configured failures never fall through to local identities.
+
+When no scoped identity applies, the input protocol is tried first, followed by HTTPS/SSH (or the protocols supplied by `ProbeTransportsFor`). Explicit HTTP stays HTTP. Cross-protocol custom ports are not guessed. Success stops the plan; all candidates share the request timeout. Authentication/repository-access errors permit another candidate; network errors permit another unconfigured candidate. Proxy configuration, certificate validation, SSH trust, ref, filesystem, cancellation and total-timeout errors stop execution. Nested implicit transport fallback is disabled inside this plan.
+
+Both result types expose `Attempts`; failures retain safe summaries and original causes. Clone candidates retain ref/commit and limits, and reuse the existing isolated staging/cleanup lifecycle. Leave `DiscoverTransports` unset to retain the earlier concurrent shorthand discovery behavior.
+
+
 [简体中文](README.md)
 
 GitOps is a Go package for controlled probing, cloning, and validation of HTTP, HTTPS, and SSH Git repositories inside applications. It provides remote reference resolution, bounded cloning, worktree validation, and credential checks; callers provide credential storage and host/DNS security policies.
