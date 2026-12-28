@@ -1,13 +1,19 @@
 # GitOps
 
-## Ordered protocol discovery
+## 有序协议探测
 
-Set `Config.DiscoverTransports: true` to make `Probe` and `Clone` execute the same ordered access plan, including explicit HTTPS and SSH URLs. Configured host credentials precede defaults; within each scope the input protocol comes first. With `StrictCredentialScopes`, a host identity shadows the default for the same protocol. Configured failures never fall through to local identities.
+设置 `Config.DiscoverTransports: true` 后，`Probe` 和 `Clone` 会按同一套有序访问计划执行，包括显式 HTTPS 和 SSH 地址。主机凭证优先于默认凭证；在同一凭证范围内，先尝试输入地址所用的协议。启用 `StrictCredentialScopes` 后，同一协议下的主机凭证会覆盖默认凭证。已配置凭证失败后不会回退到本地凭证。
 
-When no scoped identity applies, the input protocol is tried first, followed by HTTPS/SSH (or the protocols supplied by `ProbeTransportsFor`). Explicit HTTP stays HTTP. Cross-protocol custom ports are not guessed. Success stops the plan; all candidates share the request timeout. Authentication/repository-access errors permit another candidate; network errors permit another unconfigured candidate. Proxy configuration, certificate validation, SSH trust, ref, filesystem, cancellation and total-timeout errors stop execution. Nested implicit transport fallback is disabled inside this plan.
+未命中适用的凭证配置时，先尝试输入地址所用的协议，再尝试 HTTPS/SSH（或 `ProbeTransportsFor` 返回的协议）。显式 HTTP 地址保持 HTTP。不会猜测跨协议的自定义端口。任一候选成功后立即停止；所有候选共用请求超时。认证或仓库访问错误可继续尝试其他候选；网络错误仅可继续尝试尚未配置凭证的候选。代理配置、证书校验、SSH 信任、引用、文件系统、取消和总超时错误会终止计划。计划内不会再触发嵌套的隐式传输回退。
 
-Both result types expose `Attempts`; failures retain safe summaries and original causes. Clone candidates retain ref/commit and limits, and reuse the existing isolated staging/cleanup lifecycle. Leave `DiscoverTransports` unset to retain the earlier concurrent shorthand discovery behavior.
+两种结果类型均提供 `Attempts`；失败结果保留安全摘要和原始错误原因。`Clone` 的各候选会保留引用、提交和相关限制，并复用现有的隔离暂存与清理流程。不设置 `DiscoverTransports` 时，仍使用原有的并发简写地址探测行为。
 
+
+[English](README.en.md)
+
+GitOps 是一个 Go 工具包，用于在应用内受控地探测、克隆和校验 HTTP、HTTPS、SSH Git 仓库。它提供远程引用解析、限额克隆、工作区校验和凭证检查；凭证存储及主机/DNS 安全策略由调用方提供。
+
+## 功能
 
 配置 `Config.ProbeTransportsFor` 可为无协议地址启用并发协议探测：回调返回允许的协议（HTTP 必须显式加入），每个候选通过 `CredentialForRepository` 获取独立凭证。首个成功读取指定引用的候选立即返回并取消其余探测，不等待其超时或清理；所有候选共用请求超时，并受全局 32、每主机 4 的连接限制。`ProbeResult.Attempts` 返回各协议状态，`Repository.URL` 返回实际成功地址；`Clone` 使用相同逻辑和选定地址。克隆前探测由 `Config.ProbeTimeout` 限制，默认 15 秒。未配置此回调时保留下面的默认行为。
 
@@ -15,13 +21,7 @@ Both result types expose `Attempts`; failures retain safe summaries and original
 
 HTTP(S) 仓库读取引用失败且地址未带 `.git` 时，会验证一次追加 `.git` 的地址。探测结果通过 `ProbeResult.Repository.URL` 返回实际成功的地址，克隆使用同一候选地址。认证、主机校验和超时错误不触发此重试。
 
-[English](README.en.md)
-
 SSH URL 和 SCP 风格地址在远端明确报告仓库不可用时，也会补 `.git` 重试一次，适用于直接访问、协议探测和跨协议回退。重试保留用户名、主机、端口及路径形式；认证、主机密钥、网络、超时和本地文件错误不会触发此重试。
-
-GitOps 是一个 Go 工具包，用于在应用内受控地探测、克隆和校验 HTTP、HTTPS、SSH Git 仓库。它提供远程引用解析、限额克隆、工作区校验和凭证检查；凭证存储及主机/DNS 安全策略由调用方提供。
-
-## 功能
 
 GitOps 提供以下操作：
 
@@ -115,7 +115,7 @@ Go 引擎默认验证 HTTPS 证书，并要求显式配置 SSH 主机密钥信�
 
 需要在 HTTP(S) 与 SSH 认证失败后尝试备用传输时，可启用 `FallbackGitTransportOnAuthFailure`。GitOps 先尝试原地址；符合回退条件时，HTTP(S) 可尝试 SSH，SSH 可尝试 HTTPS。原 HTTP(S) 端口不会沿用到 SSH。网络、TLS、仓库不存在或引用错误不会触发回退；HTTPS 不会自动降级到 HTTP。HTTP 地址必须显式填写 `http://`，无协议地址由集成方决定如何补全。HTTP 会明文传输仓库内容和配置的凭证，请只用于可信网络中的仓库。
 
-????/???????????????????????????? HTTP(S) ?????????? SSH ??????? HTTP ???
+已配置的主机或默认凭证会使用上述有序计划，而不走旧式协议回退。旧式 HTTP(S) 认证失败时，不会用本地 SSH 凭证替换已配置的 HTTP 凭证。
 
 `AllowedHosts` 中只写主机名时，允许该主机使用自定义端口；写入主机名和端口时，只允许该端口。服务端应用应同时配置 `AllowedHosts` 和 `ValidateHost`，以便在访问仓库、服务商 API 和子模块前应用 DNS 与 SSRF 安全策略。
 
@@ -217,6 +217,6 @@ changes, err := client.ChangedFiles(ctx, gitops.ChangedFilesRequest{
 })
 ```
 
-### SSH private-key file boundary
+### SSH 私钥文件边界
 
-`Config.SSHPrivateKeyRoot` optionally confines explicitly configured key files to an allowed directory. Empty preserves existing full-path behavior. Relative key paths resolve under this directory; escapes through parent paths, symlinks and Windows junctions are rejected by the rooted file handle. Inline private keys are unaffected. File reads are limited to 64 KiB. Structured `git_ssh_key_*` diagnostics distinguish missing files, denied access, unsafe paths, non-regular files, oversized files, invalid keys and missing/incorrect passphrases. Diagnostics omit private-key content and absolute home paths.
+`Config.SSHPrivateKeyRoot` 可将显式配置的密钥文件限制在指定目录内。留空时保留原有的完整路径行为。相对路径会在该目录下解析；通过父目录路径、符号链接或 Windows junction 越界时，基于根目录的文件句柄会拒绝访问。内联私钥不受此限制。文件读取上限为 64 KiB。结构化的 `git_ssh_key_*` 诊断可区分文件不存在、访问被拒绝、路径不安全、文件不是普通文件、文件过大、密钥无效以及口令缺失或错误。诊断不包含私钥内容或用户主目录的绝对路径。
